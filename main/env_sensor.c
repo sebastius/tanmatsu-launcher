@@ -1,11 +1,12 @@
-// WHY2025 badge: the BME680 read every 10 s by a background task, shown in the status bar.
+// WHY2025 badge: the BME690 read every 10 s by a background task, shown in the status bar.
 // Settings shared with the Weather station app (NVS namespace "weather"):
 //   toffset  temperature offset in tenths of a degree (the badge warms the sensor)
-//   gasbase  gas resistance baseline in ohm, for the air quality estimate
+//   gasbase690  gas resistance baseline in ohm, for the air quality estimate (gasbase: from the BME680
+//               formulas that did not fit this sensor, no longer used)
 #include "env_sensor.h"
 #include <math.h>
 #include <stdio.h>
-#include "bme680.h"
+#include "bme.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -40,17 +41,17 @@ static void nvs_put(const char* key, int32_t v) {
 }
 
 static void env_task(void* arg) {
-    if (bme680_init() != ESP_OK) {
-        ESP_LOGW(TAG, "no BME680");
+    if (bme_init() != ESP_OK) {
+        ESP_LOGW(TAG, "no BME68x/69x sensor");
         vTaskDelete(NULL);
         return;
     }
-    float baseline = nvs_get("gasbase", 0) / 1000.0f;  // kOhm
+    float baseline = nvs_get("gasbase690", 0) / 1000.0f;  // kOhm
     float saved    = baseline, burn_sum = 0;
     int   burn_n = 0, readings = 0;
     for (;;) {
-        bme680_reading_t r;
-        if (bme680_measure(&r) == ESP_OK) {
+        bme_reading_t r;
+        if (bme_measure(&r) == ESP_OK) {
             readings++;
             float off = nvs_get("toffset", 0) / 10.0f;
             float t   = r.temperature + off;
@@ -75,11 +76,12 @@ static void env_task(void* arg) {
                     // keep the baseline for the next start (and for the app), not on every small change
                     if (fabsf(baseline - saved) > saved * 0.05f) {
                         saved = baseline;
-                        nvs_put("gasbase", (int32_t)(baseline * 1000));
+                        nvs_put("gasbase690", (int32_t)(baseline * 1000));
                     }
                 }
             }
             snprintf(text, sizeof(text), "%.1f°C  %.0f%%  %.0f hPa  %s", t, h, r.pressure, aq);
+            if (!have_text) ESP_LOGI(TAG, "%s: %s", bme_name(), text);
             have_text = true;
         }
         vTaskDelay(pdMS_TO_TICKS(INTERVAL_MS));

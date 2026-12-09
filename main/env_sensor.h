@@ -1,5 +1,5 @@
 #pragma once
-// WHY2025 badge: the BME680 environment sensor, read in the background for the status bar.
+// WHY2025 badge: the BME690 environment sensor, read in the background for the status bar.
 #include <stdbool.h>
 
 void env_sensor_start(void);
