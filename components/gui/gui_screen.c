@@ -10,6 +10,14 @@ void gui_screen_draw(pax_buf_t* buffer, gui_theme_t* theme, bool background, boo
                      gui_element_icontext_t* footer_right, size_t footer_right_count) {
     if (background) {
         pax_background(buffer, theme->palette.color_background);
+        if (theme->fancy) {
+            // a faint grid, a bit brighter every fourth line
+            int       w = pax_buf_get_width(buffer), h = pax_buf_get_height(buffer);
+            pax_col_t c = gui_mix(theme->palette.color_background, theme->palette.color_foreground, 14);
+            pax_col_t m = gui_mix(theme->palette.color_background, theme->palette.color_foreground, 30);
+            for (int i = 0, x = 20; x < w; x += 40, i++) pax_simple_rect(buffer, i % 4 ? c : m, x, 0, 1, h);
+            for (int i = 0, y = 20; y < h; y += 40, i++) pax_simple_rect(buffer, i % 4 ? c : m, 0, y, w, 1);
+        }
     }
     if (header) {
         if (!background) {

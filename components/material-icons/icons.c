@@ -136,9 +136,7 @@ const char* get_icon_name(icon_t icon) {
 }
 
 void load_icons(pax_col_t recolor_foreground) {
-    theme_setting_t theme_setting = THEME_BLACK;
-    nvs_settings_get_theme(&theme_setting);
-
+    // recolor_foreground 0: the icons as drawn (dark on light)
     for (int i = 0; i < ICON_LAST; i++) {
         char path[512] = {0};
         get_icon_path(i, path, sizeof(path));
@@ -165,7 +163,7 @@ void load_icons(pax_col_t recolor_foreground) {
         }
         fclose(fd);
 
-        if (theme_setting != THEME_BLACK) {
+        if (recolor_foreground != 0) {
             if (i < ICON_F1 || i >= ICON_BATTERY_0) {
                 for (size_t y = 0; y < ICON_HEIGHT; y++) {
                     for (size_t x = 0; x < ICON_WIDTH; x++) {

@@ -12,16 +12,48 @@ void gui_header_draw(pax_buf_t* pax_buffer, gui_theme_t* theme, gui_element_icon
     int buffer_width = pax_buf_get_width(pax_buffer);
     int box_height   = style->height + (style->vertical_margin * 2);
 
-    pax_draw_rect(pax_buffer, style->palette.color_background, style->horizontal_margin, style->vertical_margin,
-                  buffer_width - (style->horizontal_margin * 2), box_height);
+    if (theme->fancy) {
+        // a panel with a glowing line, and the title as a shell prompt: root@why2025:~/apps$ _
+        const gui_palette_t* p = &style->palette;
+        pax_simple_rect(pax_buffer, gui_mix(p->color_background, p->color_foreground, 18), 0, 0, buffer_width,
+                        box_height);
+        pax_simple_rect(pax_buffer, gui_mix(p->color_background, p->color_highlight_primary, 90), 0, box_height - 4,
+                        buffer_width, 2);
+        pax_simple_rect(pax_buffer, p->color_highlight_primary, 0, box_height - 2, buffer_width, 2);
+        int x = style->horizontal_margin;
+        if (left_count > 0 && left[0].text) {
+            char dir[48] = {0};
+            size_t n = 0;
+            for (const char* c = left[0].text; *c && n < sizeof(dir) - 1; c++)
+                dir[n++] = (*c >= 'A' && *c <= 'Z') ? *c + 32 : (*c == ' ' ? '_' : *c);
+            bool home = strcmp(dir, "home") == 0;
+            char user[64], path[64];
+            snprintf(user, sizeof(user), "root@%s", theme->prompt_host ? theme->prompt_host : "badge");
+            snprintf(path, sizeof(path), home ? ":~" : ":~/%s", dir);
+            float ty = ((float)(box_height - style->text_height)) / 2.0f;
+            if (left[0].icon) {
+                pax_draw_image(pax_buffer, left[0].icon, x, (box_height - pax_buf_get_height(left[0].icon)) / 2);
+                x += pax_buf_get_width(left[0].icon) + 8;
+            }
+            x += pax_draw_text(pax_buffer, p->color_highlight_primary, style->text_font, style->text_height, x, ty, user).x;
+            x += pax_draw_text(pax_buffer, p->color_highlight_secondary, style->text_font, style->text_height, x, ty, path).x;
+            x += pax_draw_text(pax_buffer, p->color_foreground, style->text_font, style->text_height, x, ty, "$ ").x;
+            pax_simple_rect(pax_buffer, p->color_foreground, x, ty + 2, style->text_height / 2, style->text_height - 2);
+        }
+    } else {
+        pax_draw_rect(pax_buffer, style->palette.color_background, style->horizontal_margin, style->vertical_margin,
+                      buffer_width - (style->horizontal_margin * 2), box_height);
 
-    pax_draw_line(pax_buffer, style->palette.color_foreground, style->horizontal_margin, box_height,
-                  buffer_width - (style->horizontal_margin * 2), box_height);
+        pax_draw_line(pax_buffer, style->palette.color_foreground, style->horizontal_margin, box_height,
+                      buffer_width - (style->horizontal_margin * 2), box_height);
 
-    int x = style->horizontal_margin + style->horizontal_padding;
-    for (size_t i = 0; i < left_count; i++) {
-        x += gui_icontext_draw(pax_buffer, style, x, 0, &left[i], style->horizontal_padding, box_height);
+        int x = style->horizontal_margin + style->horizontal_padding;
+        for (size_t i = 0; i < left_count; i++) {
+            x += gui_icontext_draw(pax_buffer, style, x, 0, &left[i], style->horizontal_padding, box_height);
+        }
     }
+
+    int x;
 
     x = buffer_width - style->horizontal_margin;
     for (size_t i = 0; i < right_count; i++) {

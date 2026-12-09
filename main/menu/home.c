@@ -220,7 +220,7 @@ static void render(pax_buf_t* buffer, gui_theme_t* theme, menu_t* menu, pax_vec2
                     describe_addons(description, sizeof(description));
 
                     pax_draw_text(
-                        buffer, 0xFF000000, theme->footer.text_font, 16, position.x0,
+                        buffer, theme->palette.color_foreground, theme->footer.text_font, 16, position.x0,
                         pax_buf_get_height(buffer) - theme->footer.height - theme->footer.vertical_margin - 18 * 3,
                         description);
                 }

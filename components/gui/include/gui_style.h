@@ -70,4 +70,15 @@ typedef struct {
     gui_progressbar_style_t progressbar;
     gui_element_style_t     chat;
     bool                    show_clock;
+    // Decorated look: background grid, panels with corner brackets, a shell prompt in the header
+    bool                    fancy;
+    const char*             prompt_host;  // "why2025" in "root@why2025:~/apps$"
 } gui_theme_t;
+
+// Mix of two colours: part 0 is a, 255 is b
+static inline pax_col_t gui_mix(pax_col_t a, pax_col_t b, int part) {
+    int r = (((a >> 16) & 0xFF) * (255 - part) + ((b >> 16) & 0xFF) * part) / 255;
+    int g = (((a >> 8) & 0xFF) * (255 - part) + ((b >> 8) & 0xFF) * part) / 255;
+    int bl = ((a & 0xFF) * (255 - part) + (b & 0xFF) * part) / 255;
+    return 0xFF000000 | (r << 16) | (g << 8) | bl;
+}

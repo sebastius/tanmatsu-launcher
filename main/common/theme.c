@@ -1,4 +1,5 @@
 #include "chakrapetchmedium.h"
+#include "common/theme.h"
 #include "gui_style.h"
 #include "nvs_settings.h"
 #include "nvs_settings_helpers.h"
@@ -7,6 +8,21 @@
 #include "sdkconfig.h"
 
 gui_theme_t theme = {0};
+
+uint32_t theme_current(void) {
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    uint32_t def = THEME_TERMINAL;
+#else
+    uint32_t def = THEME_BLACK;
+#endif
+    uint32_t value = def;
+    nvs_settings_get_u32("owner.theme", def, &value);
+    return value;
+}
+
+pax_col_t theme_icon_color(void) {
+    return theme_current() == THEME_BLACK ? 0 : theme.palette.color_foreground;
+}
 
 void theme_initialize(void) {
     gui_palette_t palette = {
@@ -19,10 +35,37 @@ void theme_initialize(void) {
         .color_highlight_tertiary  = 0xFFFF017F,  // #FF017F
     };
 
-    theme_setting_t theme_setting = THEME_BLACK;
-    nvs_settings_get_theme(&theme_setting);
+    uint32_t theme_setting = theme_current();
+    bool     fancy         = false;
 
-    if (theme_setting == THEME_WHITE) {
+    if (theme_setting == THEME_TERMINAL) {
+        fancy                             = true;
+        palette.color_foreground          = 0xFF39FF7A;  // phosphor green
+        palette.color_background          = 0xFF040A06;
+        palette.color_active_foreground   = 0xFFC8FFD8;
+        palette.color_active_background   = 0xFF0C2A16;
+        palette.color_highlight_primary   = 0xFF39FF7A;
+        palette.color_highlight_secondary = 0xFFFFB000;  // amber
+        palette.color_highlight_tertiary  = 0xFF00E5FF;  // cyan
+    } else if (theme_setting == THEME_NEON) {
+        fancy                             = true;
+        palette.color_foreground          = 0xFF00F0FF;  // cyan
+        palette.color_background          = 0xFF0D0221;  // deep violet
+        palette.color_active_foreground   = 0xFFFFFFFF;
+        palette.color_active_background   = 0xFF2A0B4A;
+        palette.color_highlight_primary   = 0xFFFF2BD6;  // magenta
+        palette.color_highlight_secondary = 0xFF00F0FF;
+        palette.color_highlight_tertiary  = 0xFFFFE600;  // yellow
+    } else if (theme_setting == THEME_AMBER) {
+        fancy                             = true;
+        palette.color_foreground          = 0xFFFFB000;  // amber CRT
+        palette.color_background          = 0xFF0C0700;
+        palette.color_active_foreground   = 0xFFFFE2A8;
+        palette.color_active_background   = 0xFF2E1D00;
+        palette.color_highlight_primary   = 0xFFFFB000;
+        palette.color_highlight_secondary = 0xFFFF6A00;  // orange
+        palette.color_highlight_tertiary  = 0xFFFFF1C2;
+    } else if (theme_setting == THEME_WHITE) {
         palette.color_foreground          = 0xFFFFFFFF;  // #FFFFFF
         palette.color_background          = 0xFF000000;  // #000000
         palette.color_active_foreground   = 0xFFFFFFFF;  // #FFFFFF
@@ -153,6 +196,12 @@ void theme_initialize(void) {
     theme.chat.list_entry_height         = 64;
 
     theme.show_clock = true;
+    theme.fancy      = fancy;
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    theme.prompt_host = "why2025";
+#else
+    theme.prompt_host = "tanmatsu";
+#endif
 
 #if defined(CONFIG_BSP_TARGET_MCH2022)
     theme.footer.height             = 24;

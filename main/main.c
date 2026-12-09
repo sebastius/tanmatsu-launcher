@@ -411,7 +411,12 @@ void app_main(void) {
     const bsp_configuration_t bsp_configuration = {
         .display =
             {
+#if CONFIG_BSP_TARGET_WHY2025
+                // half the bytes of 24-bit colour: every frame is copied over the (80 MHz) PSRAM twice as fast
+                .requested_color_format = BSP_DISPLAY_COLOR_FORMAT_16_565RGB,
+#else
                 .requested_color_format = BSP_DISPLAY_COLOR_FORMAT_24_888RGB,
+#endif
                 .num_fbs                = 1,
             },
     };
@@ -496,7 +501,7 @@ void app_main(void) {
         }
     } else {
         startup_dialog("Loading icons...");
-        load_icons(get_theme()->palette.color_foreground);
+        load_icons(theme_icon_color());
     }
 
     startup_dialog("Checking I2C bus...");

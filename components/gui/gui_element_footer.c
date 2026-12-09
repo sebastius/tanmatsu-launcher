@@ -12,11 +12,21 @@ void gui_footer_draw(pax_buf_t* pax_buffer, gui_theme_t* theme, gui_element_icon
     int                  buffer_height = pax_buf_get_height(pax_buffer);
     int                  box_height    = style->height + (style->vertical_margin * 2);
 
-    pax_draw_rect(pax_buffer, style->palette.color_background, style->horizontal_margin, buffer_height - box_height,
-                  buffer_width - (style->horizontal_margin * 2), buffer_height - style->vertical_margin);
+    if (theme->fancy) {
+        const gui_palette_t* p = &style->palette;
+        pax_simple_rect(pax_buffer, gui_mix(p->color_background, p->color_foreground, 18), 0,
+                        buffer_height - box_height, buffer_width, box_height);
+        pax_simple_rect(pax_buffer, p->color_highlight_primary, 0, buffer_height - box_height, buffer_width, 2);
+        pax_simple_rect(pax_buffer, gui_mix(p->color_background, p->color_highlight_primary, 90), 0,
+                        buffer_height - box_height + 2, buffer_width, 2);
+    } else {
+        pax_draw_rect(pax_buffer, style->palette.color_background, style->horizontal_margin,
+                      buffer_height - box_height, buffer_width - (style->horizontal_margin * 2),
+                      buffer_height - style->vertical_margin);
 
-    pax_draw_line(pax_buffer, theme->palette.color_foreground, style->horizontal_margin, buffer_height - box_height,
-                  buffer_width - style->horizontal_margin, buffer_height - box_height);
+        pax_draw_line(pax_buffer, theme->palette.color_foreground, style->horizontal_margin,
+                      buffer_height - box_height, buffer_width - style->horizontal_margin, buffer_height - box_height);
+    }
 
     int x = style->horizontal_margin + style->horizontal_padding;
     for (size_t i = 0; i < left_count; i++) {

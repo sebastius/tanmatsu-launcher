@@ -7,6 +7,45 @@
 #include "pax_matrix.h"
 // #include "shapes/pax_rects.h"
 
+// Corner brackets around a box: [ ] on all four corners
+static void corners(pax_buf_t* b, pax_col_t c, float x, float y, float w, float h, float len, float t) {
+    pax_simple_rect(b, c, x, y, len, t);
+    pax_simple_rect(b, c, x, y, t, len);
+    pax_simple_rect(b, c, x + w - len, y, len, t);
+    pax_simple_rect(b, c, x + w - t, y, t, len);
+    pax_simple_rect(b, c, x, y + h - t, len, t);
+    pax_simple_rect(b, c, x, y + h - len, t, len);
+    pax_simple_rect(b, c, x + w - len, y + h - t, len, t);
+    pax_simple_rect(b, c, x + w - t, y + h - len, t, len);
+}
+
+// A tile in the decorated look; every tile gets one of the three highlight colours as accent
+static void fancy_tile(pax_buf_t* b, gui_theme_t* theme, size_t index, float x, float y, float w, float h,
+                       bool selected) {
+    const gui_palette_t* p      = &theme->menu.palette;
+    pax_col_t            accents[3] = {p->color_highlight_primary, p->color_highlight_secondary,
+                                       p->color_highlight_tertiary};
+    pax_col_t            accent = accents[index % 3];
+    // The 3 pixel ring around the tile: glow when selected, background otherwise. Every pixel is painted once
+    // (painting twice shows as flicker, the display reads this buffer while we draw).
+    pax_col_t ring = selected ? gui_mix(p->color_background, accent, 60) : p->color_background;
+    pax_simple_rect(b, ring, x - 3, y - 3, w + 6, 3);
+    pax_simple_rect(b, ring, x - 3, y + h, w + 6, 3);
+    pax_simple_rect(b, ring, x - 3, y, 3, h);
+    pax_simple_rect(b, ring, x + w, y, 3, h);
+    if (selected) {
+        pax_simple_rect(b, p->color_active_background, x, y, w, h);
+        pax_outline_rect(b, gui_mix(p->color_background, accent, 140), x + 1, y + 1, w - 2, h - 2);
+        corners(b, accent, x, y, w, h, 18, 3);
+        pax_simple_rect(b, accent, x + 8, y + h - 10, w - 16, 3);
+    } else {
+        pax_simple_rect(b, gui_mix(p->color_background, p->color_foreground, 10), x, y, w, h);
+        pax_outline_rect(b, gui_mix(p->color_background, p->color_foreground, 45), x, y, w - 1, h - 1);
+        corners(b, gui_mix(p->color_background, accent, 170), x, y, w, h, 10, 2);
+        pax_simple_rect(b, gui_mix(p->color_background, accent, 120), x + 8, y + h - 8, 24, 2);
+    }
+}
+
 void menu_render_item(pax_buf_t* pax_buffer, menu_item_t* item, gui_theme_t* theme, pax_vec2_t position,
                       float current_position_y, bool selected) {
     float text_offset = ((theme->menu.list_entry_height - theme->menu.text_height) / 2) + 1;
@@ -21,7 +60,7 @@ void menu_render_item(pax_buf_t* pax_buffer, menu_item_t* item, gui_theme_t* the
     float width = position.x1 - position.x0;
 
     if (item->value != NULL) {
-        float xl = position.x0 + 1;
+        float xl = position.x0;
         float xv = xl + (width / 2);
         float y  = current_position_y;
         float w  = (width / 2);
@@ -31,7 +70,7 @@ void menu_render_item(pax_buf_t* pax_buffer, menu_item_t* item, gui_theme_t* the
                       xl + horizontal_padding + icon_width, y + text_offset, item->label);
         if (selected) {
             pax_simple_rect(pax_buffer, theme->menu.palette.color_active_background, xv, y, w, h);
-            pax_outline_rect(pax_buffer, theme->menu.palette.color_highlight_primary, xv + 1, y + 1, w - 2, h - 2);
+            pax_outline_rect(pax_buffer, theme->menu.palette.color_highlight_primary, xv + 2, y + 1, w - 4, h - 3);
             pax_draw_text(pax_buffer, theme->menu.palette.color_active_foreground, theme->menu.text_font,
                           theme->menu.text_height, xv + horizontal_padding, y + text_offset, item->value);
         } else {
@@ -41,10 +80,14 @@ void menu_render_item(pax_buf_t* pax_buffer, menu_item_t* item, gui_theme_t* the
         }
     } else {
         if (selected) {
-            pax_simple_rect(pax_buffer, theme->menu.palette.color_active_background, position.x0 + 1,
-                            current_position_y, (width)-2, theme->menu.list_entry_height);
-            pax_outline_rect(pax_buffer, theme->menu.palette.color_highlight_primary, position.x0 + 1,
-                             current_position_y + 1, (width)-3, theme->menu.list_entry_height - 1);
+            // the fills cover the whole row, so nothing of the previous selection stays (and no clearing first)
+            pax_simple_rect(pax_buffer, theme->menu.palette.color_active_background, position.x0, current_position_y,
+                            width, theme->menu.list_entry_height);
+            pax_outline_rect(pax_buffer, theme->menu.palette.color_highlight_primary, position.x0 + 2,
+                             current_position_y + 1, (width)-4, theme->menu.list_entry_height - 3);  // inside the row
+            if (theme->fancy)
+                pax_simple_rect(pax_buffer, theme->menu.palette.color_highlight_primary, position.x0 + 2,
+                                current_position_y + 1, 4, theme->menu.list_entry_height - 2);
             pax_draw_text(pax_buffer, theme->menu.palette.color_active_foreground, theme->menu.text_font,
                           theme->menu.text_height, position.x0 + horizontal_padding + icon_width,
                           current_position_y + text_offset, item->label);
@@ -54,8 +97,8 @@ void menu_render_item(pax_buf_t* pax_buffer, menu_item_t* item, gui_theme_t* the
                                current_position_y + text_offset, item->right_aligned_text);
             }
         } else {
-            pax_simple_rect(pax_buffer, theme->menu.palette.color_background, position.x0 + 1, current_position_y,
-                            (width)-2, theme->menu.list_entry_height);
+            pax_simple_rect(pax_buffer, theme->menu.palette.color_background, position.x0, current_position_y, width,
+                            theme->menu.list_entry_height);
             pax_draw_text(pax_buffer, theme->menu.palette.color_foreground, theme->menu.text_font,
                           theme->menu.text_height, position.x0 + horizontal_padding + icon_width,
                           current_position_y + text_offset, item->label);
@@ -195,7 +238,19 @@ void menu_render_grid(pax_buf_t* pax_buffer, menu_t* menu, pax_vec2_t position, 
         float text_offset = ((entry_height - theme->menu.text_height - icon_size) / 2) + icon_size + 1;
 
         pax_vec1_t text_size = pax_text_size(theme->menu.text_font, theme->menu.text_height, item->label);
-        if (index == menu->position) {
+        if (theme->fancy) {
+            fancy_tile(pax_buffer, theme, index, item_position_x, item_position_y, entry_width, entry_height,
+                       index == menu->position);
+            pax_col_t tc = index == menu->position ? theme->menu.palette.color_active_foreground
+                                                   : theme->menu.palette.color_foreground;
+            pax_draw_text(pax_buffer, tc, theme->menu.text_font, theme->menu.text_height,
+                          item_position_x + ((entry_width - text_size.x) / 2), item_position_y + text_offset,
+                          item->label);
+            if (item->icon != NULL)
+                pax_draw_image(pax_buffer, item->icon, item_position_x + ((entry_width - icon_size) / 2),
+                               item_position_y + ((text_offset - icon_size - 1) / 2));
+            continue;
+        } else if (index == menu->position) {
             pax_simple_rect(pax_buffer, theme->menu.palette.color_active_background, item_position_x, item_position_y,
                             entry_width, entry_height);
             pax_outline_rect(pax_buffer, theme->menu.palette.color_highlight_primary, item_position_x + 1,
