@@ -1,8 +1,12 @@
 #include "home.h"
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/unistd.h>
 #include <time.h>
 #include "addon.h"
+#include "app_management.h"
+#include "app_metadata_parser.h"
 #include "apps.h"
 #include "bsp/device.h"
 #include "bsp/display.h"
@@ -63,7 +67,37 @@ typedef enum {
     ACTION_INFORMATION,
     ACTION_USB_MODE,
     ACTION_SENSORS,
+    ACTION_FAVORITE_APP = 0x100,  // + index in favorite_apps: start that app
 } menu_home_action_t;
+
+// Favorite apps, shown first in the home menu
+#define MAX_FAVORITE_APPS 32
+static app_t* favorite_apps[MAX_FAVORITE_APPS];
+static size_t favorite_count;
+
+static int compare_apps_by_name(const void* a, const void* b) {
+    const app_t* x = *(const app_t* const*)a;
+    const app_t* y = *(const app_t* const*)b;
+    return strcasecmp(x->name ? x->name : "", y->name ? y->name : "");
+}
+
+static void load_favorite_apps(void) {
+    for (size_t i = 0; i < favorite_count; i++) free_app(favorite_apps[i]);
+    favorite_count = 0;
+    app_t** apps   = calloc(MAX_NUM_APPS, sizeof(app_t*));
+    if (apps == NULL) return;
+    size_t count = create_list_of_apps(apps, MAX_NUM_APPS);
+    for (size_t i = 0; i < count; i++) {
+        if (apps[i] == NULL) continue;
+        if (apps[i]->favorite && apps[i]->slug && apps[i]->name && favorite_count < MAX_FAVORITE_APPS) {
+            favorite_apps[favorite_count++] = apps[i];  // kept
+        } else {
+            free_app(apps[i]);
+        }
+    }
+    free(apps);
+    qsort(favorite_apps, favorite_count, sizeof(app_t*), compare_apps_by_name);
+}
 
 static void toggle_usb_mode(void) {
     if (bsp_usb_device_mode_get() == BSP_USB_MODE_DEVICE) {
@@ -266,6 +300,46 @@ static void is_provisioned(bool* out_provisioned, bool* out_name_match) {
     *out_name_match = strcmp(identity.name, expected_name) == 0;
 }
 
+static void build_menu(menu_t* menu);
+
+// After the app list may have changed (favorites set or removed in Apps): read the favorites again
+static void rebuild(menu_t* menu) {
+    size_t position = menu_get_position(menu);
+    menu_free(menu);
+    load_favorite_apps();
+    build_menu(menu);
+    if (position < menu_get_length(menu)) menu_set_position(menu, position);
+}
+
+static void build_menu(menu_t* menu) {
+    menu_initialize(menu);
+    // the favorite apps first; while there are none, the Favorites tile shows where they are made
+    for (size_t i = 0; i < favorite_count; i++) {
+        app_t* app = favorite_apps[i];
+        menu_insert_item_icon(menu, app->name, NULL, (void*)(ACTION_FAVORITE_APP + i), -1,
+                              app->icon ? app->icon : get_icon(ICON_APPS));
+    }
+    if (favorite_count == 0) {
+        menu_insert_item_icon(menu, "Favorites", NULL, (void*)ACTION_FAVORITES, -1, get_icon(ICON_FAVORITE));
+    }
+    menu_insert_item_icon(menu, "Apps", NULL, (void*)ACTION_APPS, -1, get_icon(ICON_APPS));
+    if (access("/sd/nametag.png", F_OK) == 0 || access("/int/nametag.png", F_OK) == 0) {
+        menu_insert_item_icon(menu, "Nametag", NULL, (void*)ACTION_NAMETAG, -1, get_icon(ICON_BADGE));
+    }
+    menu_insert_item_icon(menu, "Repository", NULL, (void*)ACTION_REPOSITORY, -1, get_icon(ICON_STOREFRONT));
+    menu_insert_item_icon(menu, "Settings", NULL, (void*)ACTION_SETTINGS, -1, get_icon(ICON_SETTINGS));
+    if (wifi_stack_get_version_mismatch()) {
+        menu_insert_item_icon(menu, "Update radio", NULL, (void*)ACTION_RADIO_OTA, -1, get_icon(ICON_SYSTEM_UPDATE));
+    }
+    if (get_icons_missing()) {
+        menu_insert_item_icon(menu, "Download icons", NULL, (void*)ACTION_DOWNLOAD_ICONS, -1,
+                              get_icon(ICON_DOWNLOADING));
+    }
+    if (menu_sensors_available()) {
+        menu_insert_item_icon(menu, "Sensors", NULL, (void*)ACTION_SENSORS, -1, get_icon(ICON_INFO));
+    }
+}
+
 void menu_home(void) {
     pax_buf_t*   buffer = display_get_buffer();
     gui_theme_t* theme  = get_theme();
@@ -277,25 +351,9 @@ void menu_home(void) {
     bool name_match  = false;
     is_provisioned(&provisioned, &name_match);
 
+    load_favorite_apps();
     menu_t menu = {0};
-    menu_initialize(&menu);
-    menu_insert_item_icon(&menu, "Favorites", NULL, (void*)ACTION_FAVORITES, -1, get_icon(ICON_FAVORITE));
-    menu_insert_item_icon(&menu, "Apps", NULL, (void*)ACTION_APPS, -1, get_icon(ICON_APPS));
-    if (access("/sd/nametag.png", F_OK) == 0 || access("/int/nametag.png", F_OK) == 0) {
-        menu_insert_item_icon(&menu, "Nametag", NULL, (void*)ACTION_NAMETAG, -1, get_icon(ICON_BADGE));
-    }
-    menu_insert_item_icon(&menu, "Repository", NULL, (void*)ACTION_REPOSITORY, -1, get_icon(ICON_STOREFRONT));
-    menu_insert_item_icon(&menu, "Settings", NULL, (void*)ACTION_SETTINGS, -1, get_icon(ICON_SETTINGS));
-    if (wifi_stack_get_version_mismatch()) {
-        menu_insert_item_icon(&menu, "Update radio", NULL, (void*)ACTION_RADIO_OTA, -1, get_icon(ICON_SYSTEM_UPDATE));
-    }
-    if (get_icons_missing()) {
-        menu_insert_item_icon(&menu, "Download icons", NULL, (void*)ACTION_DOWNLOAD_ICONS, -1,
-                              get_icon(ICON_DOWNLOADING));
-    }
-    if (menu_sensors_available()) {
-        menu_insert_item_icon(&menu, "Sensors", NULL, (void*)ACTION_SENSORS, -1, get_icon(ICON_INFO));
-    }
+    build_menu(&menu);
 
     /*menu_t footer_menu = {0};
     menu_initialize(&footer_menu);
@@ -366,6 +424,7 @@ void menu_home(void) {
                                 break;
                             case BSP_INPUT_NAVIGATION_KEY_SUPER:
                                 execute_action(ACTION_APPS);
+                                rebuild(&menu);
                                 render(buffer, theme, &menu, position, false, true, provisioned, name_match);
                                 break;
                             case BSP_INPUT_NAVIGATION_KEY_LEFT:
@@ -387,8 +446,15 @@ void menu_home(void) {
                             case BSP_INPUT_NAVIGATION_KEY_RETURN:
                             case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A:
                             case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS: {
-                                void* arg = menu_get_callback_args(&menu, menu_get_position(&menu));
-                                execute_action((menu_home_action_t)arg);
+                                uintptr_t arg = (uintptr_t)menu_get_callback_args(&menu, menu_get_position(&menu));
+                                if (arg >= ACTION_FAVORITE_APP && arg < ACTION_FAVORITE_APP + favorite_count) {
+                                    // returns only when the app could not be started
+                                    launch_app(buffer, theme, position, favorite_apps[arg - ACTION_FAVORITE_APP]);
+                                    rebuild(&menu);
+                                } else {
+                                    execute_action((menu_home_action_t)arg);
+                                    if (arg == ACTION_APPS || arg == ACTION_FAVORITES) rebuild(&menu);
+                                }
                                 render(buffer, theme, &menu, position, false, true, provisioned, name_match);
                                 break;
                             }

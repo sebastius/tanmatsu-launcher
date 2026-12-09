@@ -9,6 +9,9 @@ void execute_app(pax_buf_t* buffer, gui_theme_t* theme, pax_vec2_t position, app
 
 void menu_apps(bool favorites_only);
 
+// Start an app from the list (copies it into AppFS first when needed). False when it could not be started.
+bool launch_app(pax_buf_t* buffer, gui_theme_t* theme, pax_vec2_t position, app_t* app);
+
 // Put the device into a known state before handing control to an app:
 // switch USB to flash/monitor (debug) mode and power the radio off.
 void prepare_device_for_app_launch(void);

@@ -411,6 +411,56 @@ static void render(pax_buf_t* buffer, gui_theme_t* theme, menu_t* menu, pax_vec2
     display_blit_buffer(buffer);
 }
 
+// Start an app: first copy it into AppFS when it is not there (or differs), then boot it.
+// Returns false when it could not be started (a dialog said why).
+bool launch_app(pax_buf_t* buffer, gui_theme_t* theme, pax_vec2_t position, app_t* app) {
+    if (app == NULL) return false;
+    // On-demand AppFS loading for appfs-type apps
+    if (app->executable_type == EXECUTABLE_TYPE_APPFS &&
+        app->executable_appfs_fd == APPFS_INVALID_FD) {
+        char* firmware_path = app_mgmt_find_firmware_path(app->slug);
+        if (firmware_path == NULL) {
+            message_dialog(get_icon(ICON_ERROR), "Error", "App binary not found", "OK");
+            return false;
+        }
+        esp_err_t res = load_app_to_appfs(app, firmware_path, "Loading");
+        free(firmware_path);
+        if (res != ESP_OK) {
+            return false;
+        }
+        app->executable_appfs_fd = find_appfs_handle_for_slug(app->slug);
+    } else if (app->executable_type == EXECUTABLE_TYPE_APPFS &&
+               app->executable_appfs_fd != APPFS_INVALID_FD &&
+               app->executable_on_fs_available) {
+        // Check for mismatch reinstall
+        uint8_t mismatch_reinstall = 0;
+        appfs_settings_get_mismatch_reinstall(&mismatch_reinstall);
+        if (mismatch_reinstall) {
+            int appfs_size = 0;
+            appfsEntryInfoExt(app->executable_appfs_fd, NULL, NULL, NULL,
+                              &appfs_size);
+            bool mismatch =
+                (app->executable_on_fs_revision != app->executable_revision) ||
+                (appfs_size != app->executable_on_fs_filesize);
+            if (mismatch) {
+                busy_dialog(get_icon(ICON_APPS), "Loading",
+                            "Reinstalling to AppFS...", true);
+                appfsDeleteFile(app->slug);
+                char* firmware_path = app_mgmt_find_firmware_path(app->slug);
+                if (firmware_path != NULL) {
+                    app_mgmt_cache_to_appfs(app->slug, app->name,
+                                            app->executable_on_fs_revision,
+                                            firmware_path);
+                    free(firmware_path);
+                }
+                app->executable_appfs_fd = find_appfs_handle_for_slug(app->slug);
+            }
+        }
+    }
+    execute_app(buffer, theme, position, app);
+    return true;
+}
+
 void menu_apps(bool favorites_only) {
     gui_theme_t* theme  = get_theme();
     pax_buf_t*   buffer = display_get_buffer();
@@ -467,53 +517,9 @@ void menu_apps(bool favorites_only) {
                                 case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS: {
                                     void*  arg = menu_get_callback_args(&menu, menu_get_position(&menu));
                                     app_t* app = (app_t*)arg;
-                                    if (app) {
-                                        // On-demand AppFS loading for appfs-type apps
-                                        if (app->executable_type == EXECUTABLE_TYPE_APPFS &&
-                                            app->executable_appfs_fd == APPFS_INVALID_FD) {
-                                            char* firmware_path = app_mgmt_find_firmware_path(app->slug);
-                                            if (firmware_path == NULL) {
-                                                message_dialog(get_icon(ICON_ERROR), "Error", "App binary not found",
-                                                               "OK");
-                                                render(buffer, theme, &menu, position, false, false, favorites_only);
-                                                break;
-                                            }
-                                            esp_err_t res = load_app_to_appfs(app, firmware_path, "Loading");
-                                            free(firmware_path);
-                                            if (res != ESP_OK) {
-                                                refresh = true;
-                                                break;
-                                            }
-                                            app->executable_appfs_fd = find_appfs_handle_for_slug(app->slug);
-                                        } else if (app->executable_type == EXECUTABLE_TYPE_APPFS &&
-                                                   app->executable_appfs_fd != APPFS_INVALID_FD &&
-                                                   app->executable_on_fs_available) {
-                                            // Check for mismatch reinstall
-                                            uint8_t mismatch_reinstall = 0;
-                                            appfs_settings_get_mismatch_reinstall(&mismatch_reinstall);
-                                            if (mismatch_reinstall) {
-                                                int appfs_size = 0;
-                                                appfsEntryInfoExt(app->executable_appfs_fd, NULL, NULL, NULL,
-                                                                  &appfs_size);
-                                                bool mismatch =
-                                                    (app->executable_on_fs_revision != app->executable_revision) ||
-                                                    (appfs_size != app->executable_on_fs_filesize);
-                                                if (mismatch) {
-                                                    busy_dialog(get_icon(ICON_APPS), "Loading",
-                                                                "Reinstalling to AppFS...", true);
-                                                    appfsDeleteFile(app->slug);
-                                                    char* firmware_path = app_mgmt_find_firmware_path(app->slug);
-                                                    if (firmware_path != NULL) {
-                                                        app_mgmt_cache_to_appfs(app->slug, app->name,
-                                                                                app->executable_on_fs_revision,
-                                                                                firmware_path);
-                                                        free(firmware_path);
-                                                    }
-                                                    app->executable_appfs_fd = find_appfs_handle_for_slug(app->slug);
-                                                }
-                                            }
-                                        }
-                                        execute_app(buffer, theme, position, app);
+                                    if (app && !launch_app(buffer, theme, position, app)) {
+                                        refresh = true;
+                                        break;
                                     }
                                     render(buffer, theme, &menu, position, false, false, favorites_only);
                                     break;
