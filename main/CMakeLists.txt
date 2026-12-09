@@ -26,6 +26,14 @@ list(APPEND extra_sources
 )
 endif()
 
+if(CONFIG_BSP_TARGET_WHY2025)
+list(APPEND extra_sources
+	# BME680 environment sensor in the status bar
+	"bme680.c"
+	"env_sensor.c"
+)
+endif()
+
 if(CONFIG_ENABLE_AUDIOMIXER)
 list(APPEND extra_sources
 	"audio_mixer.c"

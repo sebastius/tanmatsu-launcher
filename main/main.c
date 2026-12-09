@@ -61,6 +61,9 @@
 #include "radio_system_protocol_client.h"
 #include "repository_client.h"
 #include "sdkconfig.h"
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+#include "env_sensor.h"
+#endif
 #include "timezone.h"
 #include "usb_device.h"
 #include "wifi_connection.h"
@@ -688,6 +691,10 @@ void app_main(void) {
         xTaskCreatePinnedToCore(lora_task, TAG, 4096, NULL, 10, NULL, CONFIG_SOC_CPU_CORES_NUM - 1);
     }
     // xTaskCreatePinnedToCore(monitor_task, TAG, 4096, NULL, 10, NULL, CONFIG_SOC_CPU_CORES_NUM - 1);
+
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    env_sensor_start();
+#endif
 
     startup_dialog("Initializing BadgeLink...");
     badgelink_init();

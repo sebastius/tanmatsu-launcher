@@ -25,6 +25,9 @@
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
 #include "plugin_manager.h"
 #endif
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+#include "env_sensor.h"
+#endif
 #if defined(CONFIG_BSP_TARGET_TANMATSU)
 #include "bsp/tanmatsu.h"
 #include "synthwave.h"
@@ -162,7 +165,7 @@ void render_base_screen_statusbar(pax_buf_t* buffer, gui_theme_t* theme, bool ba
                                   gui_element_icontext_t* header_left, size_t header_left_count,
                                   gui_element_icontext_t* footer_left, size_t footer_left_count,
                                   gui_element_icontext_t* footer_right, size_t footer_right_count) {
-    gui_element_icontext_t header_right[5]    = {0};
+    gui_element_icontext_t header_right[6]    = {0};
     size_t                 header_right_count = 0;
     if (header) {
         if (device_has_rtc()) {
@@ -183,6 +186,13 @@ void render_base_screen_statusbar(pax_buf_t* buffer, gui_theme_t* theme, bool ba
         if (device_has_sdcard()) {
             header_right[header_right_count++] = sdcard_indicator();
         }
+
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+        const char* env = env_sensor_text();
+        if (env) {
+            header_right[header_right_count++] = (gui_element_icontext_t){NULL, (char*)env};
+        }
+#endif
     } else {
         header_right_count = 0;
     }
