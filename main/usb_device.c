@@ -31,7 +31,80 @@ void usb_resume_log_output(void) {
     }
 }
 
-#if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+// WHY2025 badge: the P4's native USB is not routed to a connector. The side USB-C port is a
+// CH340 on UART0 (the console). BadgeLink is tunneled over that UART: send "BADGESERIAL\n"
+// at 115200 baud, the badge answers and switches UART0 to WHY2025_BADGELINK_BAUD with log
+// output suspended. A reset returns to normal console mode.
+#include <string.h>
+#include "driver/uart.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#define WHY2025_BADGELINK_UART UART_NUM_0
+#define WHY2025_BADGELINK_BAUD 921600
+
+static const char*    TAG               = "UART BadgeLink";
+static volatile bool  uart_badgelink_on = false;
+static const char     TOKEN_BADGESERIAL[] = "BADGESERIAL";
+static const char     ACK_BADGESERIAL[]   = "OK switching to badgelink over debug mode\r\n";
+
+static void uart_badgelink_task(void* pvParameters) {
+    char    line[32];
+    size_t  line_len = 0;
+    uint8_t buffer[256];
+    while (true) {
+        int n = uart_read_bytes(WHY2025_BADGELINK_UART, buffer, sizeof(buffer), pdMS_TO_TICKS(20));
+        if (n <= 0) continue;
+        if (uart_badgelink_on) {
+            badgelink_rxdata_cb(buffer, n);
+            continue;
+        }
+        for (int i = 0; i < n; i++) {
+            char c = (char)buffer[i];
+            if (c == '\r') continue;
+            if (c == '\n') {
+                line[line_len] = '\0';
+                line_len       = 0;
+                if (strcmp(line, TOKEN_BADGESERIAL) == 0) {
+                    ESP_LOGI(TAG, "Switching to BadgeLink over UART at %d baud", WHY2025_BADGELINK_BAUD);
+                    fflush(stdout);
+                    uart_write_bytes(WHY2025_BADGELINK_UART, ACK_BADGESERIAL, strlen(ACK_BADGESERIAL));
+                    uart_wait_tx_done(WHY2025_BADGELINK_UART, pdMS_TO_TICKS(200));
+                    usb_suspend_log_output();
+                    uart_set_baudrate(WHY2025_BADGELINK_UART, WHY2025_BADGELINK_BAUD);
+                    uart_flush_input(WHY2025_BADGELINK_UART);
+                    uart_badgelink_on = true;
+                    break;
+                }
+            } else if (line_len < sizeof(line) - 1) {
+                line[line_len++] = c;
+            } else {
+                line_len = 0;
+            }
+        }
+    }
+}
+
+void usb_initialize(void) {
+    if (!uart_is_driver_installed(WHY2025_BADGELINK_UART)) {
+        esp_err_t res = uart_driver_install(WHY2025_BADGELINK_UART, 8192, 8192, 0, NULL, 0);
+        if (res != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to install UART driver: %s", esp_err_to_name(res));
+            return;
+        }
+    }
+    xTaskCreate(uart_badgelink_task, "uart_badgelink", 4096, NULL, 5, NULL);
+    ESP_LOGI(TAG, "Send 'BADGESERIAL' on the side USB-C port to start BadgeLink");
+}
+
+void usb_send_data(uint8_t const* data, size_t len) {
+    if (uart_badgelink_on) {
+        uart_write_bytes(WHY2025_BADGELINK_UART, data, len);
+    }
+}
+
+#elif defined(CONFIG_IDF_TARGET_ESP32P4) || defined(CONFIG_IDF_TARGET_ESP32S3)
 
 #include <stdio.h>
 #include <stdlib.h>

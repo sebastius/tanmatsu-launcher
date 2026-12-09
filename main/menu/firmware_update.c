@@ -24,6 +24,9 @@
 #define OTA_BASE_URL "https://selfsigned.ota.tanmatsu.cloud/esp32-s31-korvo-1-"
 #elif defined(CONFIG_BSP_TARGET_MCH2022)
 #define OTA_BASE_URL "https://selfsigned.ota.tanmatsu.cloud/mch2022-"
+#elif defined(CONFIG_BSP_TARGET_WHY2025)
+// No official OTA channel exists for the WHY2025 badge; this URL is expected to 404.
+#define OTA_BASE_URL "https://selfsigned.ota.tanmatsu.cloud/why2025-"
 #elif defined(CONFIG_BSP_TARGET_HACKADAY2025)
 #define OTA_BASE_URL "https://selfsigned.ota.tanmatsu.cloud/hackaday2025-"
 #else

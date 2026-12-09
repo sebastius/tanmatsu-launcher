@@ -348,6 +348,7 @@ void menu_home(void) {
                                 render(buffer, theme, &menu, position, false, true, provisioned, name_match);
                                 break;
                             case BSP_INPUT_NAVIGATION_KEY_F6:
+#if defined(CONFIG_BSP_TARGET_TANMATSU)
                                 if (event.args_navigation.modifiers & BSP_INPUT_MODIFIER_FUNCTION) {
                                     busy_dialog(get_icon(ICON_SYSTEM_UPDATE), "Coprocessor update", "Stopping WiFi...",
                                                 false);
@@ -356,7 +357,9 @@ void menu_home(void) {
                                     busy_dialog(get_icon(ICON_SYSTEM_UPDATE), "Coprocessor update",
                                                 "Starting forced update...", false);
                                     coprocessor_flash(true);
-                                } else {
+                                } else
+#endif
+                                {
                                     execute_action(ACTION_USB_MODE);
                                 }
                                 render(buffer, theme, &menu, position, false, true, provisioned, name_match);

@@ -133,6 +133,7 @@ idf_component_register(
 		timezone
 		freertos
 		badgelink
+		esp_driver_uart
 		tanmatsu-wifi
 		lwip
 		eeprom
