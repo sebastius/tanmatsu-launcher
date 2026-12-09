@@ -63,6 +63,7 @@
 #include "sdkconfig.h"
 #if defined(CONFIG_BSP_TARGET_WHY2025)
 #include "env_sensor.h"
+#include "slug_migration.h"
 #endif
 #include "timezone.h"
 #include "usb_device.h"
@@ -567,6 +568,10 @@ void app_main(void) {
         display_blit_buffer(buffer);
         return;
     }
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    slug_migration_internal();
+    slug_migration_folders("/sd/apps");  // when the card was mounted before AppFS
+#endif
 
     startup_dialog("Initializing clock...");
     bsp_rtc_update_time();

@@ -7,6 +7,10 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "nvs_settings_hardware.h"
+#include "sdkconfig.h"
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+#include "slug_migration.h"
+#endif
 
 static const char TAG[]               = "Event";
 static int        input_hook_id       = -1;
@@ -54,6 +58,9 @@ static void handle_sdcard(bool inserted) {
     if (inserted) {
         ESP_LOGI(TAG, "SD card inserted");
         bsp_storage_mount(BSP_STORAGE_TYPE_SDCARD, "/sd");
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+        slug_migration_folders("/sd/apps");
+#endif
     } else {
         ESP_LOGI(TAG, "SD card removed");
         bsp_storage_unmount(BSP_STORAGE_TYPE_SDCARD);

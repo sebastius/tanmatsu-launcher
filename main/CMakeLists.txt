@@ -31,6 +31,8 @@ list(APPEND extra_sources
 	# BME680 environment sensor in the status bar
 	"bme680.c"
 	"env_sensor.c"
+	# nl.why2025.* apps renamed to com.github.sebastius.*
+	"slug_migration.c"
 )
 endif()
 
