@@ -1,6 +1,7 @@
 #include "wifi_ota.h"
 #include <sys/socket.h>
 #include "device_settings.h"
+#include "esp_crt_bundle.h"
 #include "esp_event.h"
 #include "esp_http_client.h"
 #include "esp_https_ota.h"
@@ -152,8 +153,14 @@ void ota_update(char* ota_url, ota_status_cb_t status_cb) {
     device_settings_get_default_http_user_agent(user_agent, sizeof(user_agent));
 
     esp_http_client_config_t config = {
-        .url                 = ota_url,
+        .url = ota_url,
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+        // GitHub Pages: its CA is not in the launcher's small custom store, but it is in the
+        // certificate bundle
+        .crt_bundle_attach = esp_crt_bundle_attach,
+#else
         .use_global_ca_store = true,
+#endif
         .event_handler       = _http_event_handler,
         .keep_alive_enable   = true,
         .user_agent          = user_agent,

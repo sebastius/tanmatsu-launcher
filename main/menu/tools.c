@@ -114,10 +114,12 @@ void menu_tools(void) {
     menu_initialize(&menu);
     menu_insert_item_icon(&menu, "Start firmware update", NULL, (void*)ACTION_FIRMWARE_UPDATE_STABLE, -1,
                           get_icon(ICON_SYSTEM_UPDATE));
+#if !defined(CONFIG_BSP_TARGET_WHY2025)  // the WHY2025 port only has a stable channel
     menu_insert_item_icon(&menu, "Start firmware update (staging)", NULL, (void*)ACTION_FIRMWARE_UPDATE_STAGING, -1,
                           get_icon(ICON_SYSTEM_UPDATE));
     menu_insert_item_icon(&menu, "Start firmware update (experimental)", NULL,
                           (void*)ACTION_FIRMWARE_UPDATE_EXPERIMENTAL, -1, get_icon(ICON_SYSTEM_UPDATE));
+#endif
     menu_insert_item_icon(&menu, "Hardware tests", NULL, (void*)ACTION_HARDWARE_TEST, -1, get_icon(ICON_BUG_REPORT));
     menu_insert_item_icon(&menu, "Format SD card", NULL, (void*)ACTION_FORMAT_SD_CARD, -1, get_icon(ICON_SD_CARD));
     /*

@@ -25,8 +25,9 @@
 #elif defined(CONFIG_BSP_TARGET_MCH2022)
 #define OTA_BASE_URL "https://selfsigned.ota.tanmatsu.cloud/mch2022-"
 #elif defined(CONFIG_BSP_TARGET_WHY2025)
-// No official OTA channel exists for the WHY2025 badge; this URL is expected to 404.
-#define OTA_BASE_URL "https://selfsigned.ota.tanmatsu.cloud/why2025-"
+// The WHY2025 port's own channel: the web flasher's site on GitHub Pages (tools/make_webflasher.py
+// publishes firmware/ota/why2025-stable.bin there). Only the stable channel exists.
+#define OTA_BASE_URL "https://sebastius.github.io/why2025-tanmatsu/firmware/ota/why2025-"
 #elif defined(CONFIG_BSP_TARGET_HACKADAY2025)
 #define OTA_BASE_URL "https://selfsigned.ota.tanmatsu.cloud/hackaday2025-"
 #else
