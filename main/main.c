@@ -755,7 +755,10 @@ void app_main(void) {
 
     // App start
 
+#if !defined(CONFIG_BSP_TARGET_WHY2025)
+    // (WHY2025: this switches the bottom USB-C port to the P4; the launcher has no USB host there)
     bsp_power_set_usb_host_boost_enabled(true);
+#endif
 
 #if defined(CONFIG_BSP_TARGET_TANMATSU) || defined(CONFIG_BSP_TARGET_ESP32_P4_FUNCTION_EV_BOARD) || \
     defined(CONFIG_BSP_TARGET_ESP32_S31_KORVO_1)
