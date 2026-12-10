@@ -6,7 +6,10 @@ dependencies:
     override_path: "../../components/badge-bsp"
   robotman2412/pax-gfx: "=2.2.2"
   robotman2412/pax-codecs: "=1.0.1"
-  badgeteam/appfs: "=2.1.0"
+  badgeteam/appfs:
+    version: "=2.1.0"
+    # with a WHY2025 fix in the bootloader (boot select fd repair), see components/appfs/bootloader_main
+    override_path: "../components/appfs"
   badgeteam/custom-certificates: "=1.1.0"
   nicolaielectronics/wifi-manager: "=0.3.0"
   nicolaielectronics/tanmatsu-wifi: "=1.3.1"

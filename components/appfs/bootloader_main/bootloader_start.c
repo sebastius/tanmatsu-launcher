@@ -1,0 +1,276 @@
+/*
+ * SPDX-FileCopyrightText: 2015-2024 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <stdbool.h>
+#include "appfs.h"
+#include "appfs_flashfunctions_wrapper.h"
+#include "bootloader_common.h"
+#include "bootloader_flash_priv.h"
+#include "bootloader_hooks.h"
+#include "bootloader_init.h"
+#include "bootloader_utility.h"
+#include "esp_log.h"
+#include "esp_rom_caps.h"
+#include "esp_rom_sys.h"
+#include "sdkconfig.h"
+
+#if CONFIG_APPFS_USE_RTC_REG
+#if CONFIG_IDF_TARGET_ESP32 || CONFIG_IDF_TARGET_ESP32C2
+#include "soc/rtc_cntl_reg.h"
+#define APPFS_RTC_REG RTC_CNTL_STORE0_REG
+#elif CONFIG_IDF_TARGET_ESP32C61
+#include "soc/lp_aon_reg.h"
+#define APPFS_RTC_REG LP_AON_STORE0_REG
+#endif
+#endif
+
+static char const TAG[] = "bootloader";
+
+static int select_partition_number(bootloader_state_t* bs);
+static int selected_boot_partition(const bootloader_state_t* bs);
+static int appfs_get_new_app();
+static bool find_appfs_part(size_t* pos, size_t* len);
+static void appfs_try_boot(bootloader_state_t* bs);
+
+/*
+ * We arrive here after the ROM bootloader finished loading this second stage bootloader from flash.
+ * The hardware is mostly uninitialized, flash cache is down and the app CPU is in reset.
+ * We do have a stack, so we can do the initialization in C.
+ */
+void __attribute__((noreturn)) call_start_cpu0(void) {
+    // (0. Call the before-init hook, if available)
+    if (bootloader_before_init) {
+        bootloader_before_init();
+    }
+
+    // 1. Hardware initialization
+    if (bootloader_init() != ESP_OK) {
+        bootloader_reset();
+    }
+
+    // (1.1 Call the after-init hook, if available)
+    if (bootloader_after_init) {
+        bootloader_after_init();
+    }
+
+#if 0
+#ifdef CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP
+    // If this boot is a wake up from the deep sleep then go to the short way,
+    // try to load the application which worked before deep sleep.
+    // It skips a lot of checks due to it was done before (while first boot).
+    bootloader_utility_load_boot_image_from_deep_sleep();
+    // If it is not successful try to load an application as usual.
+#endif
+#endif
+
+    // 2. Select the number of boot partition
+    bootloader_state_t bs = {0};
+    int boot_index = select_partition_number(&bs);
+    if (boot_index == INVALID_INDEX) {
+        bootloader_reset();
+    }
+
+// 2.1 Load the TEE image
+#if CONFIG_SECURE_ENABLE_TEE
+    bootloader_utility_load_tee_image(&bs);
+#endif
+
+    appfs_try_boot(&bs);
+
+    // 3. Load the app image for booting
+    bootloader_utility_load_boot_image(&bs, boot_index);
+}
+
+// Select the number of boot partition
+static int select_partition_number(bootloader_state_t* bs) {
+    // 1. Load partition table
+    if (!bootloader_utility_load_partition_table(bs)) {
+        ESP_LOGE(TAG, "load partition table error!");
+        return INVALID_INDEX;
+    }
+
+    // 2. Select the number of boot partition
+    return selected_boot_partition(bs);
+}
+
+/*
+ * Selects a boot partition.
+ * The conditions for switching to another firmware are checked.
+ */
+static int selected_boot_partition(const bootloader_state_t* bs) {
+    int boot_index = bootloader_utility_get_selected_boot_partition(bs);
+    if (boot_index == INVALID_INDEX) {
+        return boot_index;  // Unrecoverable failure (not due to corrupt ota data or bad partition contents)
+    }
+    if (esp_rom_get_reset_reason(0) != RESET_REASON_CORE_DEEP_SLEEP) {
+        // Factory firmware.
+#ifdef CONFIG_BOOTLOADER_FACTORY_RESET
+        bool reset_level = false;
+#if CONFIG_BOOTLOADER_FACTORY_RESET_PIN_HIGH
+        reset_level = true;
+#endif
+        if (bootloader_common_check_long_hold_gpio_level(CONFIG_BOOTLOADER_NUM_PIN_FACTORY_RESET,
+                                                         CONFIG_BOOTLOADER_HOLD_TIME_GPIO,
+                                                         reset_level) == GPIO_LONG_HOLD) {
+            ESP_LOGI(TAG, "Detect a condition of the factory reset");
+            bool ota_data_erase = false;
+#ifdef CONFIG_BOOTLOADER_OTA_DATA_ERASE
+            ota_data_erase = true;
+#endif
+            const char* list_erase = CONFIG_BOOTLOADER_DATA_FACTORY_RESET;
+            ESP_LOGI(TAG, "Data partitions to erase: %s", list_erase);
+            if (bootloader_common_erase_part_type_data(list_erase, ota_data_erase) == false) {
+                ESP_LOGE(TAG, "Not all partitions were erased");
+            }
+#ifdef CONFIG_BOOTLOADER_RESERVE_RTC_MEM
+            bootloader_common_set_rtc_retain_mem_factory_reset_state();
+#endif
+            return bootloader_utility_get_selected_boot_partition(bs);
+        }
+#endif  // CONFIG_BOOTLOADER_FACTORY_RESET
+        // TEST firmware.
+#ifdef CONFIG_BOOTLOADER_APP_TEST
+        bool app_test_level = false;
+#if CONFIG_BOOTLOADER_APP_TEST_PIN_HIGH
+        app_test_level = true;
+#endif
+        if (bootloader_common_check_long_hold_gpio_level(CONFIG_BOOTLOADER_NUM_PIN_APP_TEST,
+                                                         CONFIG_BOOTLOADER_HOLD_TIME_GPIO,
+                                                         app_test_level) == GPIO_LONG_HOLD) {
+            ESP_LOGI(TAG, "Detect a boot condition of the test firmware");
+            if (bs->test.offset != 0) {
+                boot_index = TEST_APP_INDEX;
+                return boot_index;
+            } else {
+                ESP_LOGE(TAG, "Test firmware is not found in partition table");
+                return INVALID_INDEX;
+            }
+        }
+#endif  // CONFIG_BOOTLOADER_APP_TEST
+        // Customer implementation.
+        // if (gpio_pin_1 == true && ...){
+        //     boot_index = required_boot_partition;
+        // } ...
+    }
+    return boot_index;
+}
+
+static int appfs_get_new_app() {
+#if CONFIG_APPFS_USE_RTC_REG
+    // Use RTC reg as FD storage.
+    uint32_t r = REG_READ(APPFS_RTC_REG);
+    ESP_LOGI(TAG, "RTC store0 reg: %x", r);
+    if ((r & 0xFF000000) != 0xA5000000) return -1;
+    return r & 0xff;
+#else
+    // Obtain pointer to retained memory.
+    rtc_retain_mem_t* mem = bootloader_common_get_rtc_retain_mem();
+    appfs_bootsel_t* bootsel = (appfs_bootsel_t*)&mem->custom;
+    // Detect bootsel presence.
+    if (bootsel->magic != APPFS_BOOTSEL_MAGIC) {
+        return -1;
+    }
+    // Obtain FD from retained memory.
+    // WHY2025 badge: bit 23 of the fd (0x50108016 bit 7 in LP RAM) is sometimes set when it arrives here,
+    // which made appfsBlMmap index next_page_for[] far out of bounds and crash. A valid fd is a page
+    // number below APPFS_PAGES, so it fits in the low byte: use that when it is the first page of a file.
+    int fd = bootsel->fd;
+    if (!appfsFdValid(fd)) {
+        int low = fd & 0xFF;
+        if (appfsFdValid(low)) {
+            esp_rom_printf("appfs: boot select fd 0x%x repaired to 0x%x\n", fd, low);
+            fd = low;
+        } else {
+            esp_rom_printf("appfs: boot select fd 0x%x is not an app, starting the launcher\n", fd);
+            return -1;
+        }
+    }
+    return fd;
+#endif
+}
+
+// Find the position/size of the appfs partition
+static bool find_appfs_part(size_t* pos, size_t* len) {
+    const esp_partition_info_t* partitions = bootloader_mmap(ESP_PARTITION_TABLE_OFFSET, ESP_PARTITION_TABLE_MAX_LEN);
+    if (!partitions) {
+        ESP_LOGE(TAG, "bootloader_mmap(0x%x, 0x%x) failed", ESP_PARTITION_TABLE_OFFSET, ESP_PARTITION_TABLE_MAX_LEN);
+        return false;
+    }
+    ESP_LOGD(TAG, "mapped partition table 0x%x at 0x%x", ESP_PARTITION_TABLE_OFFSET, (intptr_t)partitions);
+
+    int num_partitions;
+    esp_err_t err = esp_partition_table_verify(partitions, true, &num_partitions);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to verify partition table");
+        return false;
+    }
+
+    bool found = false;
+    for (int i = 0; i < num_partitions; i++) {
+        const esp_partition_info_t* partition = &partitions[i];
+        if (partition->type == APPFS_PART_TYPE && partition->subtype == APPFS_PART_SUBTYPE) {
+            *pos = partition->pos.offset;
+            *len = partition->pos.size;
+            found = true;
+        }
+    }
+
+    bootloader_munmap(partitions);
+    return found;
+}
+
+static void appfs_try_boot(bootloader_state_t* bs) {
+    size_t appfs_pos, appfs_len;
+    if (find_appfs_part(&appfs_pos, &appfs_len)) {
+        ESP_LOGI(TAG, "AppFS partition found (0x%X)", appfs_pos);
+        esp_err_t err = appfsBlInit(appfs_pos, appfs_len);
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "AppFS initialized");
+
+            appfs_handle_t handle = appfs_get_new_app();
+
+            if (handle != APPFS_INVALID_FD) {
+                ESP_LOGI(TAG, "Wrapping flash functions and booting app...");
+                appfs_wrapper_init(handle, appfs_pos, appfs_len);
+                appfsBlDeinit();
+                // Note that the rest of the bootloader code has no clue about appfs, and as such won't try
+                // to boot it. We 'fix' that by chucking the appfs partition (which is now wrapped so the rest
+                // of the bootloader reads from the selected file when it thinks it loads from the app) into
+                // the top OTA slot.
+                bs->ota[0].offset = appfs_pos;
+                bs->ota[0].size = appfs_len;
+                bs->app_count = 1;
+                // And bingo bango, we can now boot from appfs as if it is the first ota partition.
+#if CONFIG_APPFS_USE_RTC_REG
+                // Store magic to prevent bootloader from starting app again while keeping app fd in memory
+                REG_WRITE(APPFS_RTC_REG, 0xA6000000 | handle);
+#else
+                // Mark bootsel as invalid to prevent repeated start.
+                rtc_retain_mem_t* mem = bootloader_common_get_rtc_retain_mem();
+                appfs_bootsel_t* bootsel = (appfs_bootsel_t*)&mem->custom;
+                bootsel->valid = false;
+#endif
+                bootloader_utility_load_boot_image(bs, 0);
+                // Still here? Must be an error.
+            } else {
+                ESP_LOGW(TAG, "No AppFS app selected or failed to open app, starting launcher (%d)!", handle);
+                appfsBlDeinit();
+            }
+        } else {
+            ESP_LOGE(TAG, "AppFs initialization failed");
+            appfsBlDeinit();
+        }
+    } else {
+        ESP_LOGE(TAG, "AppFS partition not found");
+    }
+}
+
+#if CONFIG_LIBC_NEWLIB
+// Return global reent struct if any newlib functions are linked to bootloader
+struct _reent* __getreent(void) {
+    return _GLOBAL_REENT;
+}
+#endif

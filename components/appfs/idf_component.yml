@@ -1,0 +1,23 @@
+dependencies:
+  cmake_utilities: 0.*
+  idf: '>=6.0.2'
+description: AppFS
+issues: https://github.com/badgeteam/esp32-component-appfs/issues
+license: Apache-2.0
+repository: git://github.com/badgeteam/esp32-component-appfs.git
+repository_info:
+  commit_sha: 684af283b0ce22cef90239c8cfa82be4bbe8fdc6
+  path: .
+targets:
+- esp32
+- esp32s3
+- esp32c6
+- esp32p4
+- esp32c5
+- esp32c3
+- esp32c61
+- esp32h2
+- esp32s31
+- esp32c2
+url: https://github.com/badgeteam/esp32-component-appfs
+version: 2.1.0
