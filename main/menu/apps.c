@@ -37,6 +37,7 @@
 #include "pax_types.h"
 #include "sdkconfig.h"
 #include "usb_device.h"
+#include "wifi_ota.h"
 
 static const char* TAG = "apps";
 
@@ -135,6 +136,8 @@ static appfs_handle_t ensure_interpreter_in_appfs(const char* interpreter_slug) 
 // Put the device into a known state before handing control to an app:
 // switch USB to flash/monitor (debug) mode and power the radio off.
 void prepare_device_for_app_launch(void) {
+    // the restart into the app must not count as a failed start of an updated launcher
+    ota_confirm_running_firmware();
     bsp_usb_device_mode_set(BSP_USB_MODE_DEBUG);
     usb_resume_log_output();
     esp_wifi_stop();

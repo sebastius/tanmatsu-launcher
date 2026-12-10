@@ -262,3 +262,20 @@ void ota_update(char* ota_url, ota_status_cb_t status_cb) {
         vTaskDelay(1000 / portTICK_PERIOD_MS);
     }
 }
+
+void ota_confirm_running_firmware(void) {
+    esp_ota_img_states_t state;
+    // Fails when the otadata is still blank (as written by the web flasher): nothing to confirm then
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK) {
+        return;
+    }
+    if (state != ESP_OTA_IMG_NEW && state != ESP_OTA_IMG_PENDING_VERIFY) {
+        return;
+    }
+    esp_err_t res = esp_ota_mark_app_valid_cancel_rollback();
+    if (res == ESP_OK) {
+        ESP_LOGI(TAG, "Updated firmware started fine, kept (no rollback)");
+    } else {
+        ESP_LOGE(TAG, "Could not confirm the updated firmware: %s", esp_err_to_name(res));
+    }
+}

@@ -58,6 +58,7 @@
 #include "pax_text.h"
 #include "portmacro.h"
 #include "radio_ota.h"
+#include "wifi_ota.h"
 #include "radio_system_protocol_client.h"
 #include "repository_client.h"
 #include "sdkconfig.h"
@@ -711,6 +712,9 @@ void app_main(void) {
     startup_dialog("Detecting Add-On boards...");
     addon_read_descriptor(ADDON_LOCATION_INTERNAL);
     addon_read_descriptor(ADDON_LOCATION_CATT);
+
+    // Startup got this far: an updated launcher is good, the bootloader no longer rolls it back
+    ota_confirm_running_firmware();
 
     if (!display_available) {
         ESP_LOGE(TAG, "Started without display");
