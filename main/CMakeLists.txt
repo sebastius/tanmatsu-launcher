@@ -8,6 +8,8 @@ if("${idf_target}" STREQUAL "esp32p4")
 list(APPEND extra_requires
 	esp-hosted-tanmatsu
 	usb-host
+	esp_driver_ppa  # automatic rotation on the WHY2025 badge (common/display.c)
+	esp_mm
 )
 endif()
 

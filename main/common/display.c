@@ -19,6 +19,24 @@
 #include "esp_lcd_mipi_dsi.h"
 #endif
 
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+// Automatic rotation (the badge's BMI270): the menus keep drawing upright, and the whole picture is turned on its way
+// to the display. The panel is square, so nothing else changes. A small task shows the last picture again, turned,
+// when the badge is turned. Switched off with the setting (Settings > Rotation) or Fn + R.
+#define AUTO_ROTATE
+#include "driver/ppa.h"
+#include "esp_cache.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+static ppa_client_handle_t rotate_ppa      = NULL;
+static uint8_t*            rotate_buffer   = NULL;
+static SemaphoreHandle_t   blit_mutex      = NULL;
+static int                 shown_rotation  = -1;
+static pax_buf_t*          last_blitted    = NULL;
+#endif
+
 static size_t                     display_h_res        = 0;
 static size_t                     display_v_res        = 0;
 static bsp_display_color_format_t display_color_format = 0;
@@ -34,6 +52,16 @@ static pax_col_t palette[] = {0xffffffff, 0xff000000, 0xffff0000};  // white, bl
 extern uint8_t*   asp_disp_fb;
 // PAX buffer returned by `asp_disp_get_pax_buf`.
 extern pax_buf_t* asp_disp_pax_buf;
+#endif
+
+#ifdef AUTO_ROTATE
+static void rotation_watch_task(void* arg) {
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (last_blitted && shown_rotation != (int)bsp_display_get_rotation()) display_blit_buffer(last_blitted);
+    }
+}
 #endif
 
 esp_err_t display_init(void) {
@@ -128,6 +156,22 @@ esp_err_t display_init(void) {
 
     pax_buf_set_orientation(&fb, orientation);
 
+#ifdef AUTO_ROTATE
+    if (display_h_res == display_v_res && (display_color_format == BSP_DISPLAY_COLOR_FORMAT_16_565RGB ||
+                                           display_color_format == BSP_DISPLAY_COLOR_FORMAT_24_888RGB)) {
+        size_t                bpp = display_color_format == BSP_DISPLAY_COLOR_FORMAT_16_565RGB ? 2 : 3;
+        ppa_client_config_t   pc  = {.oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1};
+        blit_mutex                = xSemaphoreCreateMutex();
+        rotate_buffer = heap_caps_aligned_calloc(64, 1, display_h_res * display_v_res * bpp, MALLOC_CAP_SPIRAM);
+        if (blit_mutex && rotate_buffer && ppa_register_client(&pc, &rotate_ppa) == ESP_OK) {
+            bsp_display_set_auto_rotation(true);
+            xTaskCreatePinnedToCore(rotation_watch_task, "rotation", 3072, NULL, 4, NULL, 0);
+        } else {
+            ESP_LOGE("display", "No memory for automatic rotation");
+        }
+    }
+#endif
+
 #if CONFIG_ENABLE_LAUNCHERPLUGINS
     asp_disp_fb      = pax_buf_get_pixels_rw(&fb);
     asp_disp_pax_buf = &fb;
@@ -142,6 +186,40 @@ pax_buf_t* display_get_buffer(void) {
 
 esp_err_t display_blit_buffer(pax_buf_t* fb) {
     pax_join();
+#ifdef AUTO_ROTATE
+    if (rotate_ppa) {
+        xSemaphoreTake(blit_mutex, portMAX_DELAY);
+        int       turn = (bsp_display_get_rotation() + 4 - bsp_display_get_default_rotation()) & 3;
+        esp_err_t res;
+        last_blitted   = fb;
+        shown_rotation = bsp_display_get_rotation();
+        if (turn == 0) {
+            res = bsp_display_blit(0, 0, display_h_res, display_v_res, pax_buf_get_pixels(fb));
+        } else {
+            static const ppa_srm_rotation_angle_t angles[4] = {PPA_SRM_ROTATION_ANGLE_0, PPA_SRM_ROTATION_ANGLE_90,
+                                                               PPA_SRM_ROTATION_ANGLE_180, PPA_SRM_ROTATION_ANGLE_270};
+            bool   rgb565 = display_color_format == BSP_DISPLAY_COLOR_FORMAT_16_565RGB;
+            size_t size   = display_h_res * display_v_res * (rgb565 ? 2 : 3);
+            void*  pixels = (void*)pax_buf_get_pixels(fb);
+            esp_cache_msync(pixels, size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+            ppa_srm_color_mode_t  cm = rgb565 ? PPA_SRM_COLOR_MODE_RGB565 : PPA_SRM_COLOR_MODE_RGB888;
+            ppa_srm_oper_config_t op = {
+                .in             = {.buffer = pixels, .pic_w = display_h_res, .pic_h = display_v_res,
+                                   .block_w = display_h_res, .block_h = display_v_res, .srm_cm = cm},
+                .out            = {.buffer = rotate_buffer, .buffer_size = size, .pic_w = display_h_res,
+                                   .pic_h = display_v_res, .srm_cm = cm},
+                .rotation_angle = angles[turn],
+                .scale_x        = 1.0f,
+                .scale_y        = 1.0f,
+                .mode           = PPA_TRANS_MODE_BLOCKING,
+            };
+            res = ppa_do_scale_rotate_mirror(rotate_ppa, &op);
+            if (res == ESP_OK) res = bsp_display_blit(0, 0, display_h_res, display_v_res, rotate_buffer);
+        }
+        xSemaphoreGive(blit_mutex);
+        return res;
+    }
+#endif
     return bsp_display_blit(0, 0, display_h_res, display_v_res, pax_buf_get_pixels(fb));
 }
 

@@ -34,10 +34,40 @@ typedef enum {
     ACTION_TOOLS,
     ACTION_INFO,
     ACTION_THEME,
+    ACTION_ROTATION,
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
     ACTION_PLUGINS,
 #endif
 } menu_home_action_t;
+
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+// Automatic rotation (the BMI270): the system-wide switch. Apps follow the badge only when they ask for it, and each
+// can be switched off on its own in that app; Fn + R switches this setting in any app.
+static menu_t* g_rotation_menu = NULL;
+
+static void update_rotation_menu(void) {
+    menu_set_right_aligned_text(g_rotation_menu, 0, bsp_display_get_auto_rotation_setting() ? "[x]" : "[ ]");
+}
+
+static bool on_rotation_action(void* action_arg, void* user_ctx) {
+    (void)action_arg;
+    (void)user_ctx;
+    bsp_display_set_auto_rotation_setting(!bsp_display_get_auto_rotation_setting());
+    update_rotation_menu();
+    return false;
+}
+
+static void menu_settings_rotation(void) {
+    menu_t menu = {0};
+    menu_initialize(&menu);
+    menu_insert_item(&menu, "Rotate with the badge (Fn + R)", NULL, NULL, -1);
+    g_rotation_menu = &menu;
+    update_rotation_menu();
+    menu_run_list(&menu, ((gui_element_icontext_t[]){{get_icon(ICON_IMAGE), "Rotation"}}), 1, MENU_FOOTER_BACK,
+                  MENU_FOOTER_NAV_SELECT, on_rotation_action, NULL, false);
+    g_rotation_menu = NULL;
+}
+#endif
 
 static bool on_action(void* action_arg, void* user_ctx) {
     (void)user_ctx;
@@ -72,6 +102,11 @@ static bool on_action(void* action_arg, void* user_ctx) {
         case ACTION_THEME:
             menu_settings_theme();
             break;
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+        case ACTION_ROTATION:
+            menu_settings_rotation();
+            break;
+#endif
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
         case ACTION_PLUGINS:
             menu_plugins();
@@ -94,6 +129,9 @@ void menu_settings(void) {
     if (!display_is_epaper()) {
         menu_insert_item_icon(&menu, "Theme", NULL, (void*)ACTION_THEME, -1, get_icon(ICON_COLORS));
     }
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    menu_insert_item_icon(&menu, "Rotation", NULL, (void*)ACTION_ROTATION, -1, get_icon(ICON_IMAGE));
+#endif
     menu_insert_item_icon(&menu, "WiFi", NULL, (void*)ACTION_WIFI, -1, get_icon(ICON_WIFI));
     if (device_has_rtc()) {
         menu_insert_item_icon(&menu, "Clock", NULL, (void*)ACTION_CLOCK, -1, get_icon(ICON_CLOCK));
