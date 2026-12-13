@@ -104,7 +104,13 @@ static bool extract(FILE* in, FILE* out, uint32_t method, uint32_t csize, uint32
     return true;
 }
 
+static esp_err_t unzip(const char* zip_path, const char* dest_dir, gamedata_progress_t progress, const char* text);
+
 esp_err_t gamedata_unzip(const char* zip_path, const char* dest_dir, gamedata_progress_t progress) {
+    return unzip(zip_path, dest_dir, progress, "Unpacking");
+}
+
+static esp_err_t unzip(const char* zip_path, const char* dest_dir, gamedata_progress_t progress, const char* text) {
     FILE* in = fopen(zip_path, "rb");
     if (in == NULL) return ESP_ERR_NOT_FOUND;
     esp_err_t           res   = ESP_FAIL;
@@ -142,7 +148,7 @@ esp_err_t gamedata_unzip(const char* zip_path, const char* dest_dir, gamedata_pr
     cd             = malloc(cd_size);
     if (cd == NULL || fseek(in, cd_offset, SEEK_SET) != 0 || fread(cd, 1, cd_size, in) != cd_size) goto done;
 
-    progress_t pr = {.progress = progress, .text = "Unpacking", .total = (uint64_t)size};
+    progress_t pr = {.progress = progress, .text = text, .total = (uint64_t)size};
     uint32_t   p  = 0;
     for (uint32_t i = 0; i < count; i++) {
         if (p + 46 > cd_size || rd32(cd + p) != 0x02014b50) goto done;
@@ -198,7 +204,7 @@ done:
     return res;
 }
 
-esp_err_t gamedata_install(cJSON* package, gamedata_progress_t progress) {
+esp_err_t gamedata_install(cJSON* package, const char* prefix, gamedata_progress_t progress) {
     cJSON* url_obj = cJSON_GetObjectItem(package, "url");
     cJSON* id_obj  = cJSON_GetObjectItem(package, "id");
     cJSON* to_obj  = cJSON_GetObjectItem(package, "unpack_to");
@@ -218,7 +224,10 @@ esp_err_t gamedata_install(cJSON* package, gamedata_progress_t progress) {
 
     http_session_t session = http_session_begin(url_obj->valuestring);
     if (session == NULL) return ESP_ERR_NO_MEM;
-    http_session_set_callback(session, progress, "Downloading");
+    char dl_text[32], unpack_text[32];
+    snprintf(dl_text, sizeof(dl_text), "%s%sDownloading", prefix ? prefix : "", prefix ? " " : "");
+    snprintf(unpack_text, sizeof(unpack_text), "%s%sUnpacking", prefix ? prefix : "", prefix ? " " : "");
+    http_session_set_callback(session, progress, dl_text);
     bool ok = http_session_download_file(session, url_obj->valuestring, zip_path);
     http_session_end(session);
     if (!ok) {
@@ -226,7 +235,7 @@ esp_err_t gamedata_install(cJSON* package, gamedata_progress_t progress) {
         unlink(zip_path);
         return ESP_ERR_INVALID_RESPONSE;
     }
-    esp_err_t res = gamedata_unzip(zip_path, dest, progress);
+    esp_err_t res = unzip(zip_path, dest, progress, unpack_text);
     unlink(zip_path);
     rmdir(DOWNLOAD_DIR);
     return res;

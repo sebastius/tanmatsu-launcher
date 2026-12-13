@@ -30,6 +30,8 @@
 #include "dsi_panel_nicolaielectronics_st7701.h"
 #endif
 #if defined(CONFIG_BSP_TARGET_WHY2025)
+#include "common/theme.h"
+#include "filesystem_utils.h"
 #include "gamedata.h"
 #endif
 
@@ -366,37 +368,163 @@ static bool has_gamedata(cJSON* project) {
     return cJSON_IsArray(list) && cJSON_GetArraySize(list) > 0;
 }
 
+#define GAMEDATA_MAX 24
+
+typedef struct {
+    cJSON* pkg[GAMEDATA_MAX];
+    bool   ticked[GAMEDATA_MAX];
+    bool   on_card[GAMEDATA_MAX];
+    int    count;
+} gamedata_list_t;
+
+// The folder a package fills, below /sd: "folder" for game data, else "unpack_to" (e.g. scummvm/engines/).
+static const char* gamedata_folder(cJSON* pkg) {
+    cJSON* folder = cJSON_GetObjectItem(pkg, "folder");
+    if (cJSON_IsString(folder)) return folder->valuestring;
+    cJSON* to = cJSON_GetObjectItem(pkg, "unpack_to");
+    return cJSON_IsString(to) ? to->valuestring : "";
+}
+
+static double gamedata_mb(cJSON* pkg) {
+    cJSON* size = cJSON_GetObjectItem(pkg, "size");
+    return cJSON_IsNumber(size) ? size->valuedouble / 1048576.0 : 0.0;
+}
+
+static void gamedata_render(menu_t* menu, pax_vec2_t position, bool partial, const gamedata_list_t* list) {
+    pax_buf_t*   buffer = display_get_buffer();
+    gui_theme_t* theme  = get_theme();
+    int          n      = 0;
+    double       mb     = 0;
+    for (int i = 0; i < list->count; i++) {
+        if (list->ticked[i]) {
+            n++;
+            mb += gamedata_mb(list->pkg[i]);
+        }
+    }
+    char summary[48];
+    snprintf(summary, sizeof(summary), "Download %d (%.0f MB)", n, mb);
+    render_base_screen_statusbar(buffer, theme, !partial, true, true,
+                                 ((gui_element_icontext_t[]){{get_icon(ICON_DOWNLOADING), "Game data"}}), 1,
+                                 ((gui_element_icontext_t[]){{get_icon(ICON_ESC), "/"},
+                                                             {get_icon(ICON_F1), "Back"},
+                                                             {get_icon(ICON_F4), summary}}),
+                                 3, ((gui_element_icontext_t[]){{NULL, "↑ / ↓ | ⏎ Tick"}}), 1);
+    menu_render(buffer, menu, position, theme, partial);
+    display_blit_buffer(buffer);
+}
+
+static void gamedata_set_mark(menu_t* menu, const gamedata_list_t* list, int i) {
+    const char* mark = list->ticked[i] ? "[x]" : (list->on_card[i] ? "on card [ ]" : "[ ]");
+    menu_set_right_aligned_text(menu, i, mark);
+}
+
+static void gamedata_download(const gamedata_list_t* list) {
+    int total = 0, done = 0, failed = 0;
+    for (int i = 0; i < list->count; i++) total += list->ticked[i];
+    char failures[160] = "";
+    for (int i = 0; i < list->count; i++) {
+        if (!list->ticked[i]) continue;
+        done++;
+        char prefix[16];
+        snprintf(prefix, sizeof(prefix), "%d/%d", done, total);
+        busy_dialog(get_icon(ICON_DOWNLOADING), "Game data", "Downloading...", true);
+        if (gamedata_install(list->pkg[i], prefix, download_callback) != ESP_OK) {
+            failed++;
+            cJSON* id = cJSON_GetObjectItem(list->pkg[i], "id");
+            size_t l  = strlen(failures);
+            snprintf(failures + l, sizeof(failures) - l, "%s%s", l ? ", " : "", cJSON_IsString(id) ? id->valuestring : "?");
+        }
+    }
+    char msg[256];
+    if (failed == 0) {
+        snprintf(msg, sizeof(msg), "%d package%s installed on the SD card.", total, total == 1 ? "" : "s");
+        message_dialog(get_icon(ICON_STOREFRONT), "Game data", msg, "OK");
+    } else {
+        snprintf(msg, sizeof(msg), "%d of %d failed: %s. Check WiFi and free space on the card.", failed, total,
+                 failures);
+        message_dialog(get_icon(ICON_ERROR), "Game data", msg, "OK");
+    }
+}
+
+// A list of the project's packages with ticks: Enter ticks, F4 downloads all ticked ones in a row.
 static void offer_gamedata(cJSON* project, bool sd_present) {
-    cJSON* list = cJSON_GetObjectItem(project, "gamedata");
-    if (!cJSON_IsArray(list)) return;
+    cJSON* packages = cJSON_GetObjectItem(project, "gamedata");
+    if (!cJSON_IsArray(packages)) return;
     if (!sd_present) {
         message_dialog(get_icon(ICON_ERROR), "Game data", "Insert an SD card: game data goes there.", "OK");
         return;
     }
+    gamedata_list_t* list = calloc(1, sizeof(gamedata_list_t));
+    if (list == NULL) return;
+    menu_t menu = {0};
+    menu_initialize(&menu);
     cJSON* pkg = NULL;
-    cJSON_ArrayForEach(pkg, list) {
-        cJSON*      title  = cJSON_GetObjectItem(pkg, "title");
-        cJSON*      size   = cJSON_GetObjectItem(pkg, "size");
-        cJSON*      folder = cJSON_GetObjectItem(pkg, "folder");
-        cJSON*      to     = cJSON_GetObjectItem(pkg, "unpack_to");
-        const char* where  = cJSON_IsString(folder) ? folder->valuestring : (cJSON_IsString(to) ? to->valuestring : "");
-        char        msg[256];
-        snprintf(msg, sizeof(msg), "%s\n%.1f MB, into /sd/%s\n\nDownload and unpack it now?",
-                 cJSON_IsString(title) ? title->valuestring : "Game data",
-                 cJSON_IsNumber(size) ? size->valuedouble / 1048576.0 : 0.0, where);
-        message_dialog_return_type_t r = adv_dialog_yes_no_cancel(get_icon(ICON_DOWNLOADING), "Game data", msg);
-        if (r == MSG_DIALOG_RETURN_CANCEL) break;
-        if (r != MSG_DIALOG_RETURN_OK) continue;
-        busy_dialog(get_icon(ICON_DOWNLOADING), "Game data", "Downloading...", true);
-        esp_err_t res = gamedata_install(pkg, download_callback);
-        if (res == ESP_OK) {
-            message_dialog(get_icon(ICON_STOREFRONT), "Game data", "Game data installed", "OK");
-        } else {
-            snprintf(msg, sizeof(msg), "Could not install the game data (%s). Check WiFi and free space on the card.",
-                     esp_err_to_name(res));
-            message_dialog(get_icon(ICON_ERROR), "Game data", msg, "OK");
+    cJSON_ArrayForEach(pkg, packages) {
+        if (list->count == GAMEDATA_MAX) break;
+        int    i       = list->count++;
+        char   path[160];
+        cJSON* title = cJSON_GetObjectItem(pkg, "title");
+        cJSON* req   = cJSON_GetObjectItem(pkg, "required");
+        snprintf(path, sizeof(path), "/sd/%s", gamedata_folder(pkg));
+        size_t pl = strlen(path);
+        if (pl > 4 && path[pl - 1] == '/') path[pl - 1] = 0;
+        list->pkg[i]     = pkg;
+        list->on_card[i] = fs_utils_exists(path);
+        list->ticked[i]  = cJSON_IsTrue(req) && !list->on_card[i];  // what the app needs, if missing
+        char label[128];
+        snprintf(label, sizeof(label), "%s (%.1f MB)", cJSON_IsString(title) ? title->valuestring : "Game data",
+                 gamedata_mb(pkg));
+        menu_insert_item(&menu, label, NULL, (void*)(intptr_t)i, -1);
+        gamedata_set_mark(&menu, list, i);
+    }
+
+    QueueHandle_t input_event_queue = NULL;
+    ESP_ERROR_CHECK(bsp_input_get_queue(&input_event_queue));
+    pax_vec2_t position = menu_calc_position(display_get_buffer(), get_theme());
+    gamedata_render(&menu, position, false, list);
+    bool running = true;
+    while (running) {
+        bsp_input_event_t event;
+        if (xQueueReceive(input_event_queue, &event, pdMS_TO_TICKS(1000)) != pdTRUE) continue;
+        if (event.type != INPUT_EVENT_TYPE_NAVIGATION || !event.args_navigation.state) continue;
+        switch (event.args_navigation.key) {
+            case BSP_INPUT_NAVIGATION_KEY_ESC:
+            case BSP_INPUT_NAVIGATION_KEY_F1:
+            case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_B:
+                running = false;
+                break;
+            case BSP_INPUT_NAVIGATION_KEY_UP:
+                menu_navigate_previous(&menu);
+                gamedata_render(&menu, position, true, list);
+                break;
+            case BSP_INPUT_NAVIGATION_KEY_DOWN:
+                menu_navigate_next(&menu);
+                gamedata_render(&menu, position, true, list);
+                break;
+            case BSP_INPUT_NAVIGATION_KEY_RETURN:
+            case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A:
+            case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS: {
+                int i           = (int)menu_get_position(&menu);
+                list->ticked[i] = !list->ticked[i];
+                gamedata_set_mark(&menu, list, i);
+                gamedata_render(&menu, position, false, list);
+                break;
+            }
+            case BSP_INPUT_NAVIGATION_KEY_F4:
+            case BSP_INPUT_NAVIGATION_KEY_START: {
+                bool any = false;
+                for (int i = 0; i < list->count; i++) any |= list->ticked[i];
+                if (!any) break;
+                gamedata_download(list);
+                running = false;
+                break;
+            }
+            default:
+                break;
         }
     }
+    menu_free(&menu);
+    free(list);
 }
 #endif
 
