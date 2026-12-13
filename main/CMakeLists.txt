@@ -30,9 +30,6 @@ endif()
 
 if(CONFIG_BSP_TARGET_WHY2025)
 list(APPEND extra_sources
-	# BME690 environment sensor in the status bar
-	"bme.c"
-	"env_sensor.c"
 	# nl.why2025.* apps renamed to com.github.sebastius.*
 	"slug_migration.c"
 	# Game data packages of the WHY2025 repository (unpacked with the ROM's tinfl)

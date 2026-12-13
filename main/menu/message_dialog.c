@@ -26,7 +26,6 @@
 #include "plugin_manager.h"
 #endif
 #if defined(CONFIG_BSP_TARGET_WHY2025)
-#include "env_sensor.h"
 #endif
 #if defined(CONFIG_BSP_TARGET_TANMATSU)
 #include "bsp/tanmatsu.h"
@@ -187,12 +186,6 @@ void render_base_screen_statusbar(pax_buf_t* buffer, gui_theme_t* theme, bool ba
             header_right[header_right_count++] = sdcard_indicator();
         }
 
-#if defined(CONFIG_BSP_TARGET_WHY2025)
-        const char* env = env_sensor_text();
-        if (env) {
-            header_right[header_right_count++] = (gui_element_icontext_t){NULL, (char*)env};
-        }
-#endif
     } else {
         header_right_count = 0;
     }

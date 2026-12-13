@@ -63,7 +63,6 @@
 #include "repository_client.h"
 #include "sdkconfig.h"
 #if defined(CONFIG_BSP_TARGET_WHY2025)
-#include "env_sensor.h"
 #include "slug_migration.h"
 #endif
 #include "timezone.h"
@@ -703,10 +702,6 @@ void app_main(void) {
         xTaskCreatePinnedToCore(lora_task, TAG, 4096, NULL, 10, NULL, CONFIG_SOC_CPU_CORES_NUM - 1);
     }
     // xTaskCreatePinnedToCore(monitor_task, TAG, 4096, NULL, 10, NULL, CONFIG_SOC_CPU_CORES_NUM - 1);
-
-#if defined(CONFIG_BSP_TARGET_WHY2025)
-    env_sensor_start();
-#endif
 
     startup_dialog("Initializing BadgeLink...");
     badgelink_init();
