@@ -69,6 +69,9 @@
 #include "timezone.h"
 #include "usb_device.h"
 #include "wifi_connection.h"
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+#include "certs_why2025.h"
+#endif
 #include "wifi_remote.h"
 
 #ifdef CONFIG_ENABLE_AUDIOMIXER
@@ -662,6 +665,9 @@ void app_main(void) {
 
     startup_dialog("Initializing certificate store...");
     ESP_ERROR_CHECK(initialize_custom_ca_store());
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    why2025_add_ca_certificates();  // not fatal: only the game data downloads need them
+#endif
 
     // Temporary workaround because of an issue where ESP-HOSTED can try to allocate a lot of memory
     // if the communication channel is left open before restarting. Also prevents the radio from being

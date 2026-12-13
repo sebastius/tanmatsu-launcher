@@ -35,6 +35,10 @@ list(APPEND extra_sources
 	"env_sensor.c"
 	# nl.why2025.* apps renamed to com.github.sebastius.*
 	"slug_migration.c"
+	# Game data packages of the WHY2025 repository (unpacked with the ROM's tinfl)
+	"gamedata.c"
+	# github.com's root certificates, for the game data downloads
+	"certs_why2025.c"
 )
 endif()
 

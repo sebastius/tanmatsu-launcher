@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "bsp/device.h"
 #include "cJSON.h"
 #include "device_information.h"
@@ -167,7 +168,24 @@ bool load_projects(const char* base_url, repository_json_data_t* out_data, const
         ESP_LOGE(TAG, "URL is too long");
         return false;
     }
-    return download_and_parse(url, out_data, out_result);
+    if (!download_and_parse(url, out_data, out_result)) {
+        return false;
+    }
+    // A repository of static files (the WHY2025 one on GitHub Pages) ignores the query and answers every
+    // project: keep only those of the category asked for. A server that filtered already is unaffected.
+    if (category != NULL && cJSON_IsArray(out_data->json)) {
+        for (int i = cJSON_GetArraySize(out_data->json) - 1; i >= 0; i--) {
+            cJSON* project    = cJSON_GetObjectItem(cJSON_GetArrayItem(out_data->json, i), "project");
+            cJSON* categories = cJSON_GetObjectItem(project, "categories");
+            bool   match      = false;
+            cJSON* c          = NULL;
+            cJSON_ArrayForEach(c, categories) {
+                if (cJSON_IsString(c) && strcasecmp(c->valuestring, category) == 0) match = true;
+            }
+            if (!match) cJSON_DeleteItemFromArray(out_data->json, i);
+        }
+    }
+    return true;
 }
 
 bool load_projects_paginated(const char* base_url, repository_json_data_t* out_data, const char* category,

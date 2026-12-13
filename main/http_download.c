@@ -70,6 +70,11 @@ static esp_err_t _event_handler(esp_http_client_event_t* evt) {
         case HTTP_EVENT_ON_STATUS_CODE:
             break;
         case HTTP_EVENT_ON_DATA:
+            // The body of a redirect (3xx) is not the file: the client follows the redirect and the next
+            // response brings its own Content-Length. Counting it would overrun that buffer, or end up in the file.
+            if (esp_http_client_get_status_code(evt->client) / 100 == 3) {
+                break;
+            }
             if (info->callback != NULL) {
                 info->callback(info->received + evt->data_len, info->size, info->callback_text);
             }
@@ -123,6 +128,9 @@ static esp_http_client_handle_t create_http_client(const char* url, http_downloa
                                        .keep_alive_enable   = true,
                                        .timeout_ms          = 15000,
                                        .buffer_size         = 4096,
+                                       // The request line holds the URL: GitHub's release downloads redirect
+                                       // to signed URLs of about 900 characters, past the default of 512.
+                                       .buffer_size_tx = 2048,
                                        .user_data           = info,
                                        .event_handler       = _event_handler,
                                        .user_agent          = user_agent};

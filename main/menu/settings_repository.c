@@ -20,8 +20,15 @@
 #define REPO_SERVER_MAX_LEN   128
 #define REPO_BASE_URI_MAX_LEN 64
 
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+// The WHY2025 port's own repository: static files next to its web flasher on GitHub Pages
+// (tools/make_webflasher.py in sebastius/why2025-tanmatsu), with every app built for this badge.
+#define DEFAULT_REPO_SERVER   "https://sebastius.github.io"
+#define DEFAULT_REPO_BASE_URI "/why2025-tanmatsu/firmware/repo/v1"
+#else
 #define DEFAULT_REPO_SERVER   "https://apps.tanmatsu.cloud"
 #define DEFAULT_REPO_BASE_URI "/v1"
+#endif
 
 typedef enum {
     ACTION_NONE,

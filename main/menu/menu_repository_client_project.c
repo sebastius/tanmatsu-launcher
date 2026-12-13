@@ -29,12 +29,16 @@
 #if defined(CONFIG_BSP_TARGET_TANMATSU)
 #include "dsi_panel_nicolaielectronics_st7701.h"
 #endif
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+#include "gamedata.h"
+#endif
 
 static const char* TAG = "Repository client: project";
 
 typedef enum {
     ACTION_INSTALL = 0,
     ACTION_INSTALL_SD,
+    ACTION_GAMEDATA,
 } menu_repository_client_project_action_t;
 
 typedef struct {
@@ -272,7 +276,8 @@ static void download_callback(size_t download_position, size_t file_size, const 
         ESP_LOGD(TAG, "Download callback called with file_size == 0");
         return;
     }
-    uint8_t        percentage      = 100 * download_position / file_size;
+    // 64 bits: 100 * a position past 43 MB does not fit in a 32-bit size_t.
+    uint8_t        percentage      = (uint8_t)((uint64_t)download_position * 100 / file_size);
     static uint8_t last_percentage = 0;
     if (percentage == last_percentage) {
         return;  // No change, no need to update
@@ -354,6 +359,47 @@ void menu_repository_client_prompt_install_interpreter(pax_buf_t* buffer, gui_th
 // Installing it is deliberately left to the caller rather than done here: doing it here would
 // nest a second full install (with its own HTTPS/TLS handshake) inside this call's still-live
 // stack frame, which is exactly what caused a stack overflow in practice (see header comment).
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+// The WHY2025 repository lists game data next to some games ("gamedata", see gamedata.c): offer each package.
+static bool has_gamedata(cJSON* project) {
+    cJSON* list = cJSON_GetObjectItem(project, "gamedata");
+    return cJSON_IsArray(list) && cJSON_GetArraySize(list) > 0;
+}
+
+static void offer_gamedata(cJSON* project, bool sd_present) {
+    cJSON* list = cJSON_GetObjectItem(project, "gamedata");
+    if (!cJSON_IsArray(list)) return;
+    if (!sd_present) {
+        message_dialog(get_icon(ICON_ERROR), "Game data", "Insert an SD card: game data goes there.", "OK");
+        return;
+    }
+    cJSON* pkg = NULL;
+    cJSON_ArrayForEach(pkg, list) {
+        cJSON*      title  = cJSON_GetObjectItem(pkg, "title");
+        cJSON*      size   = cJSON_GetObjectItem(pkg, "size");
+        cJSON*      folder = cJSON_GetObjectItem(pkg, "folder");
+        cJSON*      to     = cJSON_GetObjectItem(pkg, "unpack_to");
+        const char* where  = cJSON_IsString(folder) ? folder->valuestring : (cJSON_IsString(to) ? to->valuestring : "");
+        char        msg[256];
+        snprintf(msg, sizeof(msg), "%s\n%.1f MB, into /sd/%s\n\nDownload and unpack it now?",
+                 cJSON_IsString(title) ? title->valuestring : "Game data",
+                 cJSON_IsNumber(size) ? size->valuedouble / 1048576.0 : 0.0, where);
+        message_dialog_return_type_t r = adv_dialog_yes_no_cancel(get_icon(ICON_DOWNLOADING), "Game data", msg);
+        if (r == MSG_DIALOG_RETURN_CANCEL) break;
+        if (r != MSG_DIALOG_RETURN_OK) continue;
+        busy_dialog(get_icon(ICON_DOWNLOADING), "Game data", "Downloading...", true);
+        esp_err_t res = gamedata_install(pkg, download_callback);
+        if (res == ESP_OK) {
+            message_dialog(get_icon(ICON_STOREFRONT), "Game data", "Game data installed", "OK");
+        } else {
+            snprintf(msg, sizeof(msg), "Could not install the game data (%s). Check WiFi and free space on the card.",
+                     esp_err_to_name(res));
+            message_dialog(get_icon(ICON_ERROR), "Game data", msg, "OK");
+        }
+    }
+}
+#endif
+
 static bool execute_action(menu_repository_client_project_action_t action, cJSON* wrapper, bool is_plugin,
                            bool is_interpreter_install, const install_constraints_t* constraints,
                            const char** out_interpreter_slug) {
@@ -379,6 +425,11 @@ static bool execute_action(menu_repository_client_project_action_t action, cJSON
             location = is_plugin ? APP_MGMT_LOCATION_INTERNAL_PLUGINS : APP_MGMT_LOCATION_INTERNAL;
             loc_text = "internal memory";
             break;
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+        case ACTION_GAMEDATA:
+            offer_gamedata(project, constraints == NULL || constraints->sd_present);
+            return false;  // stay on the project page
+#endif
         case ACTION_INSTALL_SD:
             if (constraints != NULL && constraints->sd_disabled) {
                 const char* msg = constraints->internal_only ? "This app must be installed on internal memory."
@@ -412,6 +463,11 @@ static bool execute_action(menu_repository_client_project_action_t action, cJSON
     char success_msg[64];
     snprintf(success_msg, sizeof(success_msg), "%s successfully installed", item_type);
     message_dialog(get_icon(ICON_STOREFRONT), "Repository", success_msg, "OK");
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    if (!is_plugin && project != NULL && has_gamedata(project)) {
+        offer_gamedata(project, constraints == NULL || constraints->sd_present);
+    }
+#endif
 
     // Check if this is a script app that needs an interpreter (not applicable for plugins, and
     // not while we're already installing an interpreter on behalf of another app). Reported to
@@ -446,6 +502,11 @@ static const char* menu_repository_client_project_impl(pax_buf_t* buffer, gui_th
     menu_initialize(&menu);
     menu_insert_item(&menu, "Install on\nSD card", NULL, (void*)ACTION_INSTALL_SD, -1);
     menu_insert_item(&menu, "Install on\nInternal memory", NULL, (void*)ACTION_INSTALL, -1);
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    if (has_gamedata(project)) {
+        menu_insert_item(&menu, "Game data\n(SD card)", NULL, (void*)ACTION_GAMEDATA, -1);
+    }
+#endif
     menu_set_position(&menu, constraints.default_internal ? 1 : 0);
 
     render(buffer, theme, &menu, false, true, project, &constraints);
