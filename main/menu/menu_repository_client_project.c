@@ -197,8 +197,8 @@ static void render_project(pax_buf_t* buffer, gui_theme_t* theme, pax_vec2_t pos
 // Geometry must mirror menu_render_grid in components/gui/gui_menu_render.c.
 // Uses pax_simple_line (orientation-aware) — pax_draw_thick_line skips the buffer orientation
 // transform, which puts it in the wrong place on rotated displays like the Tanmatsu.
-static void draw_disabled_overlay(pax_buf_t* buffer, gui_theme_t* theme, pax_vec2_t menu_position, int slot) {
-    int   entry_count_x = 2;
+static void draw_disabled_overlay(pax_buf_t* buffer, gui_theme_t* theme, pax_vec2_t menu_position, int slot,
+                                  int entry_count_x) {
     int   entry_count_y = 1;
     float entry_width =
         ((menu_position.x1 - menu_position.x0) - (theme->menu.horizontal_margin * (entry_count_x + 1))) / entry_count_x;
@@ -260,10 +260,10 @@ static void render(pax_buf_t* buffer, gui_theme_t* theme, menu_t* menu, bool par
 
     if (constraints != NULL) {
         if (constraints->sd_disabled) {
-            draw_disabled_overlay(buffer, theme, menu_position, 0);
+            draw_disabled_overlay(buffer, theme, menu_position, 0, menu_get_length(menu));
         }
         if (constraints->internal_disabled) {
-            draw_disabled_overlay(buffer, theme, menu_position, 1);
+            draw_disabled_overlay(buffer, theme, menu_position, 1, menu_get_length(menu));
         }
     }
 

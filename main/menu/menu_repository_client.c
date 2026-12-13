@@ -668,7 +668,18 @@ void menu_repository_client(char* category) {
                             case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A:
                             case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS: {
                                 size_t pos = menu_get_position(&menu);
-                                if (pos < (size_t)project_count && project_statuses != NULL &&
+                                bool open_page = false;
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+                                // A game with data to download opens its page even when installed: the
+                                // "Game data" button is there (and the install buttons re-install).
+                                if (pos < (size_t)project_count && project_indices != NULL) {
+                                    cJSON* w = get_project_by_index(projects.json, project_indices[pos]);
+                                    cJSON* g = w ? cJSON_GetObjectItem(cJSON_GetObjectItem(w, "project"), "gamedata")
+                                                 : NULL;
+                                    open_page = cJSON_IsArray(g) && cJSON_GetArraySize(g) > 0;
+                                }
+#endif
+                                if (!open_page && pos < (size_t)project_count && project_statuses != NULL &&
                                     project_statuses[pos] != INSTALL_STATUS_NOT_INSTALLED) {
                                     // Update or re-install: confirm, use existing location
                                     const char* action_name = (project_statuses[pos] == INSTALL_STATUS_UPDATE_AVAILABLE)
