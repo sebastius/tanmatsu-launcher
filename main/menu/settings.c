@@ -1,4 +1,6 @@
 #include "settings.h"
+#include <stdint.h>
+#include "bsp/audio_output.h"
 #include "bsp/display.h"
 #include "common/device.h"
 #include "common/display.h"
@@ -35,6 +37,7 @@ typedef enum {
     ACTION_INFO,
     ACTION_THEME,
     ACTION_ROTATION,
+    ACTION_AUDIO,
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
     ACTION_PLUGINS,
 #endif
@@ -66,6 +69,40 @@ static void menu_settings_rotation(void) {
     menu_run_list(&menu, ((gui_element_icontext_t[]){{get_icon(ICON_IMAGE), "Rotation"}}), 1, MENU_FOOTER_BACK,
                   MENU_FOOTER_NAV_SELECT, on_rotation_action, NULL, false);
     g_rotation_menu = NULL;
+}
+
+// Audio output: the speaker, or headphones through a USB audio dongle on the bottom USB-C port (the BSP's
+// badge_bsp_usb_audio.c). With USB chosen, the speaker still plays while no dongle is connected.
+static menu_t* g_audio_menu = NULL;
+
+static void update_audio_menu(void) {
+    bsp_audio_output_t output = BSP_AUDIO_OUTPUT_SPEAKER;
+    bsp_audio_get_output(&output);
+    menu_set_right_aligned_text(g_audio_menu, 0, output == BSP_AUDIO_OUTPUT_USB ? "[x]" : "[ ]");
+    menu_set_right_aligned_text(g_audio_menu, 1, bsp_audio_usb_connected() ? "connected" : "-");
+}
+
+static bool on_audio_action(void* action_arg, void* user_ctx) {
+    (void)user_ctx;
+    if ((int)(intptr_t)action_arg == 0) {
+        bsp_audio_output_t output = BSP_AUDIO_OUTPUT_SPEAKER;
+        bsp_audio_get_output(&output);
+        bsp_audio_set_output(output == BSP_AUDIO_OUTPUT_USB ? BSP_AUDIO_OUTPUT_SPEAKER : BSP_AUDIO_OUTPUT_USB);
+    }
+    update_audio_menu();
+    return false;
+}
+
+static void menu_settings_audio(void) {
+    menu_t menu = {0};
+    menu_initialize(&menu);
+    menu_insert_item(&menu, "USB headphones (dongle on the bottom port)", NULL, (void*)0, -1);
+    menu_insert_item(&menu, "USB audio device", NULL, (void*)1, -1);
+    g_audio_menu = &menu;
+    update_audio_menu();
+    menu_run_list(&menu, ((gui_element_icontext_t[]){{get_icon(ICON_HEADPHONES), "Audio"}}), 1, MENU_FOOTER_BACK,
+                  MENU_FOOTER_NAV_SELECT, on_audio_action, NULL, false);
+    g_audio_menu = NULL;
 }
 #endif
 
@@ -106,6 +143,9 @@ static bool on_action(void* action_arg, void* user_ctx) {
         case ACTION_ROTATION:
             menu_settings_rotation();
             break;
+        case ACTION_AUDIO:
+            menu_settings_audio();
+            break;
 #endif
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
         case ACTION_PLUGINS:
@@ -131,6 +171,7 @@ void menu_settings(void) {
     }
 #if defined(CONFIG_BSP_TARGET_WHY2025)
     menu_insert_item_icon(&menu, "Rotation", NULL, (void*)ACTION_ROTATION, -1, get_icon(ICON_IMAGE));
+    menu_insert_item_icon(&menu, "Audio", NULL, (void*)ACTION_AUDIO, -1, get_icon(ICON_HEADPHONES));
 #endif
     menu_insert_item_icon(&menu, "WiFi", NULL, (void*)ACTION_WIFI, -1, get_icon(ICON_WIFI));
     if (device_has_rtc()) {
