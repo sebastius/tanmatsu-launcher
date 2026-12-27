@@ -82,6 +82,7 @@ idf_component_register(
 		"menu/menu_power_information.c"
 		"menu/menu_filebrowser.c"
 		"menu/menu_hardware_test.c"
+		"menu/menu_radio_apps.c"
 		"menu/menu_brightness.c"
 		"menu/settings_repository.c"
 		"menu/settings_lora.c"
@@ -93,6 +94,7 @@ idf_component_register(
 		"radio_ota.c"
 		"lora_settings_handler.c"
 		"radio_system_protocol_client.c"
+		"radio_badgelink_protocol_client.c"
 
 		# Tests
 		"hardware_test/test_keyboard_stuck_keys.c"
@@ -120,6 +122,9 @@ idf_component_register(
 		"appfs_settings.c"
 		"app_usage.c"
 		"app_favorite.c"
+		"badgelink_device_info.c"
+		"badgelink_input_inject.c"
+		"badgelink_screen_capture.c"
 		"fastopen.c"
 		"global_event_handler.c"
 		"bootloader_update.c"
@@ -156,6 +161,7 @@ idf_component_register(
 		scd4x
 		esp_driver_tsens
 		esp_driver_usb_serial_jtag
+		esp_driver_uart
 		signature
 		${extra_requires}
 	INCLUDE_DIRS
