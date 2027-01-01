@@ -1,11 +1,14 @@
 #include "common/display.h"
+#include <stdlib.h>
+#include <string.h>
 #include "bsp/display.h"
 #include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/idf_additions.h"
 #include "hal/lcd_types.h"
+#include "pax_codecs.h"
 #include "pax_gfx.h"
 #include "pax_types.h"
 #include "sdkconfig.h"
@@ -156,6 +159,9 @@ esp_err_t display_init(void) {
 
     pax_buf_set_orientation(&fb, orientation);
 
+    // E-paper displays: the menus always use partial refreshes (no flashing). Displays without
+    // refresh modes report ESP_ERR_NOT_SUPPORTED, which is fine.
+    bsp_display_set_refresh_mode(BSP_DISPLAY_REFRESH_MODE_PARTIAL);
 #ifdef AUTO_ROTATE
     if (display_h_res == display_v_res && (display_color_format == BSP_DISPLAY_COLOR_FORMAT_16_565RGB ||
                                            display_color_format == BSP_DISPLAY_COLOR_FORMAT_24_888RGB)) {
@@ -232,9 +238,77 @@ bool display_is_initialized(void) {
 }
 
 bool display_is_epaper(void) {
-#if defined(CONFIG_BSP_TARGET_KAMI)
+#if defined(CONFIG_BSP_TARGET_KAMI) || defined(CONFIG_BSP_TARGET_CDC_BADGE)
     return true;
 #else
     return false;
 #endif
+}
+
+static bool display_is_palette(void) {
+    return display_is_initialized() && pax_buf_type_info(fb.type).fmt_type == PAX_BUF_SUBTYPE_PALETTE;
+}
+
+bool display_has_color(void) {
+    if (display_is_epaper()) {
+        return false;
+    }
+    return !display_is_initialized() || pax_buf_type_info(fb.type).fmt_type == PAX_BUF_SUBTYPE_COLOR;
+}
+
+bool display_image_init(pax_buf_t* image, int width, int height) {
+    if (!display_is_palette()) {
+        return pax_buf_init(image, NULL, width, height, PAX_BUF_32_8888ARGB);
+    }
+    if (!pax_buf_init(image, NULL, width, height, fb.type)) {
+        return false;
+    }
+    pax_buf_set_palette_rom(image, fb.palette, fb.palette_size);
+    return true;
+}
+
+bool display_image_decode_png_fd(pax_buf_t* image, FILE* fd) {
+    if (!display_is_palette()) {
+        return pax_decode_png_fd(image, fd, PAX_BUF_32_8888ARGB, 0);
+    }
+    pax_png_info_t info;
+    if (!pax_info_png_fd(&info, fd) || fseek(fd, 0, SEEK_SET) != 0 ||
+        !display_image_init(image, info.width, info.height)) {
+        return false;
+    }
+    if (!pax_insert_png_fd(image, fd, 0, 0, 0)) {
+        pax_buf_destroy(image);
+        return false;
+    }
+    return true;
+}
+
+bool display_image_decode_png_buf(pax_buf_t* image, void const* png, size_t png_len) {
+    if (!display_is_palette()) {
+        return pax_decode_png_buf(image, png, png_len, PAX_BUF_32_8888ARGB, 0);
+    }
+    pax_png_info_t info;
+    if (!pax_info_png_buf(&info, png, png_len) || !display_image_init(image, info.width, info.height)) {
+        return false;
+    }
+    if (!pax_insert_png_buf(image, png, png_len, 0, 0, 0)) {
+        pax_buf_destroy(image);
+        return false;
+    }
+    return true;
+}
+
+void display_image_move_to_spiram(pax_buf_t* image) {
+    if (!image->do_free) {
+        return;
+    }
+    size_t size =
+        pax_buf_calc_size_dynamic(pax_buf_get_width_raw(image), pax_buf_get_height_raw(image), pax_buf_get_type(image));
+    void* mem = heap_caps_aligned_alloc(64, (size + 63) & ~(size_t)63, MALLOC_CAP_SPIRAM);
+    if (mem == NULL) {
+        return;
+    }
+    memcpy(mem, pax_buf_get_pixels(image), size);
+    free(image->buf);
+    image->buf = mem;
 }

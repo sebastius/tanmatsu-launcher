@@ -1,12 +1,9 @@
 #include "home.h"
-#include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/unistd.h>
 #include <time.h>
 #include "addon.h"
 #include "app_management.h"
-#include "app_metadata_parser.h"
 #include "apps.h"
 #include "bsp/device.h"
 #include "bsp/display.h"
@@ -22,6 +19,9 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/task.h"
+#include "gui_background.h"
+#include "gui_elements.h"
 #include "gui_menu.h"
 #include "gui_style.h"
 #include "icon_provisioning.h"
@@ -32,6 +32,7 @@
 #include "menu/menu_repository_client_categories.h"
 #include "menu/message_dialog.h"
 #include "menu/nametag.h"
+#include "menu/screen_run.h"
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
 #include "menu/menu_plugins.h"
 #include "plugin_manager.h"
@@ -59,7 +60,6 @@ typedef enum {
     ACTION_RADIO_OTA,
     ACTION_DOWNLOAD_ICONS,
     ACTION_APPS,
-    ACTION_FAVORITES,
     ACTION_NAMETAG,
     ACTION_REPOSITORY,
     ACTION_SETTINGS,
@@ -67,37 +67,11 @@ typedef enum {
     ACTION_INFORMATION,
     ACTION_USB_MODE,
     ACTION_SENSORS,
-    ACTION_FAVORITE_APP = 0x100,  // + index in favorite_apps: start that app
+    ACTION_FAVORITE_APP = 0x100,  // + index in favorites
 } menu_home_action_t;
 
-// Favorite apps, shown first in the home menu
-#define MAX_FAVORITE_APPS 32
-static app_t* favorite_apps[MAX_FAVORITE_APPS];
-static size_t favorite_count;
-
-static int compare_apps_by_name(const void* a, const void* b) {
-    const app_t* x = *(const app_t* const*)a;
-    const app_t* y = *(const app_t* const*)b;
-    return strcasecmp(x->name ? x->name : "", y->name ? y->name : "");
-}
-
-static void load_favorite_apps(void) {
-    for (size_t i = 0; i < favorite_count; i++) free_app(favorite_apps[i]);
-    favorite_count = 0;
-    app_t** apps   = calloc(MAX_NUM_APPS, sizeof(app_t*));
-    if (apps == NULL) return;
-    size_t count = create_list_of_apps(apps, MAX_NUM_APPS);
-    for (size_t i = 0; i < count; i++) {
-        if (apps[i] == NULL) continue;
-        if (apps[i]->favorite && apps[i]->slug && apps[i]->name && favorite_count < MAX_FAVORITE_APPS) {
-            favorite_apps[favorite_count++] = apps[i];  // kept
-        } else {
-            free_app(apps[i]);
-        }
-    }
-    free(apps);
-    qsort(favorite_apps, favorite_count, sizeof(app_t*), compare_apps_by_name);
-}
+#define MAX_HOME_FAVORITES 32
+#define HOME_REBUILD       1  // gui_screen_run() result: read the favorites again
 
 static void toggle_usb_mode(void) {
     if (bsp_usb_device_mode_get() == BSP_USB_MODE_DEVICE) {
@@ -131,10 +105,7 @@ static void execute_action(menu_home_action_t action) {
             esp_restart();
             break;
         case ACTION_APPS:
-            menu_apps(false);
-            break;
-        case ACTION_FAVORITES:
-            menu_apps(true);
+            menu_apps();
             break;
         case ACTION_NAMETAG:
             menu_nametag(fb, theme);
@@ -198,38 +169,28 @@ static void describe_addons(char* description, size_t description_size) {
     describe_addon(ADDON_LOCATION_CATT, &description[strlen(description)], description_size - strlen(description));
 }
 
-static void render(pax_buf_t* buffer, gui_theme_t* theme, menu_t* menu, pax_vec2_t position, bool partial, bool icons,
-                   bool provisioned, bool name_match) {
-    if (!partial || icons) {
+typedef struct {
+    bool          provisioned;
+    bool          name_match;
+    bool          power_button_latch;
+    app_t*        favorites[MAX_HOME_FAVORITES];
+    size_t        favorite_count;
+    gui_screen_t* screen;
+} home_state_t;
 
-#if defined(GAMEPAD_UI)
-        gui_element_icontext_t footer_left[]  = {{NULL, MCH2022_SYM_MENU " Settings"}};
-        gui_element_icontext_t footer_right[] = {{NULL, MCH2022_SYM_A " Select"}};
-#else
-        gui_element_icontext_t footer_left[] = {{get_icon(ICON_F2), "Tools"},
-                                                {get_icon(ICON_F3), "Information"},
-                                                {get_icon(ICON_F5), "Settings"},
-                                                {get_icon(ICON_F6), "USB mode"}};
-
-        gui_element_icontext_t footer_right[] = {{NULL, "↑ / ↓ / ← / → | ⏎ Select"}};
-#endif
-
-        render_base_screen_statusbar(buffer, theme, !partial, !partial || icons, !partial,
-                                     ((gui_element_icontext_t[]){{get_icon(ICON_HOME), "Home"}}), 1, footer_left,
-                                     sizeof(footer_left) / sizeof(footer_left[0]), footer_right,
-                                     sizeof(footer_right) / sizeof(footer_right[0]));
-    }
-#if defined(CONFIG_BSP_TARGET_KAMI)
-    menu_render(buffer, menu, position, theme, partial);
-#else
-    menu_render_grid(buffer, menu, position, theme, partial);
-#endif
-
+// The status line under the grid: radio, provisioning and add-on messages (redrawn every time, as before)
+static void draw_status(gui_screen_t* screen, pax_buf_t* buffer, bool full) {
+    (void)full;
+    home_state_t* state       = screen->user_ctx;
+    bool          provisioned = state->provisioned;
+    bool          name_match  = state->name_match;
+    gui_theme_t*  theme       = get_theme();
+    pax_vec2_t    position    = menu_calc_position(buffer, theme);
     if (wifi_stack_get_task_done()) {
         if (pax_buf_get_height(buffer) >= 480) {
-            pax_simple_rect(buffer, theme->menu.palette.color_background, position.x0,
-                            pax_buf_get_height(buffer) - theme->footer.height - theme->footer.vertical_margin - 18 * 3,
-                            pax_buf_get_width(buffer) - position.x0 * 2, 18 * 2);
+            gui_background_fill(buffer, theme, position.x0,
+                                pax_buf_get_height(buffer) - theme->footer.height - theme->footer.vertical_margin - 18 * 3,
+                                pax_buf_get_width(buffer) - position.x0 * 2, 18 * 2);
             if (wifi_stack_get_version_mismatch()) {
                 pax_draw_text(
                     buffer, 0xFF999900, theme->footer.text_font, 16, position.x0,
@@ -264,14 +225,13 @@ static void render(pax_buf_t* buffer, gui_theme_t* theme, menu_t* menu, pax_vec2
                     describe_addons(description, sizeof(description));
 
                     pax_draw_text(
-                        buffer, theme->palette.color_foreground, theme->footer.text_font, 16, position.x0,
+                        buffer, 0xFF000000, theme->footer.text_font, 16, position.x0,
                         pax_buf_get_height(buffer) - theme->footer.height - theme->footer.vertical_margin - 18 * 3,
                         description);
                 }
             }
         }
     }
-    display_blit_buffer(buffer);
 }
 
 static void keyboard_backlight(void) {
@@ -310,27 +270,118 @@ static void is_provisioned(bool* out_provisioned, bool* out_name_match) {
     *out_name_match = strcmp(identity.name, expected_name) == 0;
 }
 
-static void build_menu(menu_t* menu);
-
-// After the app list may have changed (favorites set or removed in Apps): read the favorites again
-static void rebuild(menu_t* menu) {
-    size_t position = menu_get_position(menu);
-    menu_free(menu);
-    load_favorite_apps();
-    build_menu(menu);
-    if (position < menu_get_length(menu)) menu_set_position(menu, position);
+// Accept on the grid: start the selected favorite or run the selected action
+static void on_accept(pgui_elem_t* container) {
+    home_state_t* state = pgui_get_userdata(container);
+    pgui_elem_t*  item  = pgui_child_get(container, pgui_get_selection(container));
+    if (item == NULL) {
+        return;
+    }
+    uintptr_t action = (uintptr_t)pgui_get_userdata(item);
+    if (action >= ACTION_FAVORITE_APP) {
+        menu_apps_start(state->favorites[action - ACTION_FAVORITE_APP]);
+    } else {
+        execute_action((menu_home_action_t)action);
+    }
+    // Favorites can be added or removed in Apps and Repository
+    if (action >= ACTION_FAVORITE_APP || action == ACTION_APPS || action == ACTION_REPOSITORY) {
+        gui_screen_exit(state->screen, HOME_REBUILD);
+    }
 }
 
-static void build_menu(menu_t* menu) {
-    menu_initialize(menu);
-    // the favorite apps first; while there are none, the Favorites tile shows where they are made
-    for (size_t i = 0; i < favorite_count; i++) {
-        app_t* app = favorite_apps[i];
-        menu_insert_item_icon(menu, app->name, NULL, (void*)(ACTION_FAVORITE_APP + i), -1,
-                              app->icon ? app->icon : get_icon(ICON_APPS));
+// Screen-level keys. Everything handled here gets a full redraw afterwards, as before. The back keys (Esc, F1, B,
+// Home) are swallowed: Home is the top level.
+static gui_screen_input_t on_input(gui_screen_t* screen, bsp_input_event_t const* event) {
+    home_state_t* state = screen->user_ctx;
+    if (event->type == INPUT_EVENT_TYPE_ACTION && event->args_action.type == BSP_INPUT_ACTION_TYPE_POWER_BUTTON) {
+        if (event->args_action.state) {
+            state->power_button_latch = true;
+        } else if (state->power_button_latch) {
+            state->power_button_latch = false;
+            charging_mode(display_get_buffer(), get_theme());
+            return GUI_SCREEN_INPUT_REDRAW;
+        }
+        return GUI_SCREEN_INPUT_HANDLED;
     }
-    if (favorite_count == 0) {
-        menu_insert_item_icon(menu, "Favorites", NULL, (void*)ACTION_FAVORITES, -1, get_icon(ICON_FAVORITE));
+    if (event->type != INPUT_EVENT_TYPE_NAVIGATION) {
+        return GUI_SCREEN_INPUT_PASS;
+    }
+    bsp_input_event_args_navigation_t const* nav = &event->args_navigation;
+    switch (nav->key) {
+        case BSP_INPUT_NAVIGATION_KEY_ESC:
+        case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_B:
+        case BSP_INPUT_NAVIGATION_KEY_HOME:
+            return GUI_SCREEN_INPUT_HANDLED;
+        case BSP_INPUT_NAVIGATION_KEY_F1:
+        case BSP_INPUT_NAVIGATION_KEY_F2:
+        case BSP_INPUT_NAVIGATION_KEY_F3:
+        case BSP_INPUT_NAVIGATION_KEY_F4:
+        case BSP_INPUT_NAVIGATION_KEY_START:
+        case BSP_INPUT_NAVIGATION_KEY_MENU:
+        case BSP_INPUT_NAVIGATION_KEY_F5:
+        case BSP_INPUT_NAVIGATION_KEY_F6:
+        case BSP_INPUT_NAVIGATION_KEY_SUPER:
+            break;
+        default:
+            return GUI_SCREEN_INPUT_PASS;
+    }
+    if (!nav->state) {
+        return GUI_SCREEN_INPUT_HANDLED;
+    }
+    switch (nav->key) {
+        case BSP_INPUT_NAVIGATION_KEY_F1:
+            if (nav->modifiers & BSP_INPUT_MODIFIER_CTRL_L) {
+                toggle_usb_mode();
+            }
+            break;
+        case BSP_INPUT_NAVIGATION_KEY_F2:
+            execute_action(ACTION_TOOLS);
+            break;
+        case BSP_INPUT_NAVIGATION_KEY_F3:
+            execute_action(ACTION_INFORMATION);
+            break;
+        case BSP_INPUT_NAVIGATION_KEY_F4:
+        case BSP_INPUT_NAVIGATION_KEY_START:
+            if (nav->modifiers & BSP_INPUT_MODIFIER_FUNCTION) {
+                keyboard_backlight();
+            }
+            break;
+        case BSP_INPUT_NAVIGATION_KEY_MENU:
+        case BSP_INPUT_NAVIGATION_KEY_F5:
+            if (nav->modifiers & BSP_INPUT_MODIFIER_FUNCTION) {
+                display_backlight();
+            } else {
+                execute_action(ACTION_SETTINGS);
+            }
+            break;
+        case BSP_INPUT_NAVIGATION_KEY_F6:
+            if (nav->modifiers & BSP_INPUT_MODIFIER_FUNCTION) {
+                busy_dialog(get_icon(ICON_SYSTEM_UPDATE), "Coprocessor update", "Stopping WiFi...", false);
+                esp_wifi_stop();
+                bsp_power_set_radio_state(BSP_POWER_RADIO_STATE_OFF);
+                busy_dialog(get_icon(ICON_SYSTEM_UPDATE), "Coprocessor update", "Starting forced update...", false);
+                coprocessor_flash(true);
+            } else {
+                execute_action(ACTION_USB_MODE);
+            }
+            break;
+        case BSP_INPUT_NAVIGATION_KEY_SUPER:
+            execute_action(ACTION_APPS);
+            gui_screen_exit(screen, HOME_REBUILD);
+            return GUI_SCREEN_INPUT_HANDLED;
+        default:
+            break;
+    }
+    return GUI_SCREEN_INPUT_REDRAW;
+}
+
+static void build_menu(menu_t* menu, home_state_t* state) {
+    menu_initialize(menu);
+    // The favorite apps first
+    for (size_t i = 0; i < state->favorite_count; i++) {
+        app_t* app = state->favorites[i];
+        menu_insert_item_icon(menu, app->name, NULL, (void*)(ACTION_FAVORITE_APP + i), -1,
+                              app->icon != NULL ? app->icon : get_icon(ICON_APPS));
     }
     menu_insert_item_icon(menu, "Apps", NULL, (void*)ACTION_APPS, -1, get_icon(ICON_APPS));
     if (access("/sd/nametag.png", F_OK) == 0 || access("/int/nametag.png", F_OK) == 0) {
@@ -351,149 +402,72 @@ static void build_menu(menu_t* menu) {
 }
 
 void menu_home(void) {
-    pax_buf_t*   buffer = display_get_buffer();
-    gui_theme_t* theme  = get_theme();
+    home_state_t state = {0};
+    is_provisioned(&state.provisioned, &state.name_match);
 
-    QueueHandle_t input_event_queue = NULL;
-    ESP_ERROR_CHECK(bsp_input_get_queue(&input_event_queue));
-
-    bool provisioned = false;
-    bool name_match  = false;
-    is_provisioned(&provisioned, &name_match);
-
-    load_favorite_apps();
-    menu_t menu = {0};
-    build_menu(&menu);
-
-    /*menu_t footer_menu = {0};
-    menu_initialize(&footer_menu);
-    menu_insert_item_icon(&footer_menu, "Tools", NULL, (void*)ACTION_TOOLS, -1, get_icon(ICON_F2));
-    menu_insert_item_icon(&footer_menu, "Information", NULL, (void*)ACTION_INFORMATION, -1, get_icon(ICON_F3));
-    menu_insert_item_icon(&footer_menu, "Settings", NULL, (void*)ACTION_SETTINGS, -1, get_icon(ICON_F5));
-    menu_insert_item_icon(&footer_menu, "Toggle USB mode", NULL, (void*)ACTION_USB_MODE, -1, get_icon(ICON_F6));*/
-
-    pax_vec2_t position = menu_calc_position(buffer, theme);
-
-    bool power_button_latch = false;
-
-    render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-
-    while (1) {
-        bsp_input_event_t event;
-        if (xQueueReceive(input_event_queue, &event, pdMS_TO_TICKS(MENU_INPUT_REFRESH_TIMEOUT)) == pdTRUE) {
-            switch (event.type) {
-                case INPUT_EVENT_TYPE_NAVIGATION: {
-                    if (event.args_navigation.state) {
-                        switch (event.args_navigation.key) {
-                            case BSP_INPUT_NAVIGATION_KEY_F1:
-                                if (event.args_navigation.modifiers & BSP_INPUT_MODIFIER_CTRL_L) {
-                                    toggle_usb_mode();
-                                }
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_F2:
-                                execute_action(ACTION_TOOLS);
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_F3:
-                                execute_action(ACTION_INFORMATION);
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_F4:
-                            case BSP_INPUT_NAVIGATION_KEY_START:
-                                if (event.args_navigation.modifiers & BSP_INPUT_MODIFIER_FUNCTION) {
-                                    keyboard_backlight();
-                                }
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_MENU:
-                            case BSP_INPUT_NAVIGATION_KEY_F5:
-                                if (event.args_navigation.modifiers & BSP_INPUT_MODIFIER_FUNCTION) {
-                                    display_backlight();
-                                } else {
-                                    execute_action(ACTION_SETTINGS);
-                                }
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_F6:
-#if defined(CONFIG_BSP_TARGET_TANMATSU)
-                                if (event.args_navigation.modifiers & BSP_INPUT_MODIFIER_FUNCTION) {
-                                    busy_dialog(get_icon(ICON_SYSTEM_UPDATE), "Coprocessor update", "Stopping WiFi...",
-                                                false);
-                                    esp_wifi_stop();
-                                    bsp_power_set_radio_state(BSP_POWER_RADIO_STATE_OFF);
-                                    busy_dialog(get_icon(ICON_SYSTEM_UPDATE), "Coprocessor update",
-                                                "Starting forced update...", false);
-                                    coprocessor_flash(true);
-                                } else
+#if defined(GAMEPAD_UI)
+    gui_element_icontext_t footer_left[]  = {{NULL, MCH2022_SYM_MENU " Settings"}};
+    gui_element_icontext_t footer_right[] = {{NULL, MCH2022_SYM_A " Select"}};
+#elif defined(CONFIG_BSP_TARGET_CDC_BADGE)
+    // Digit keys as function keys, the icons show the key labels
+    gui_element_icontext_t footer_left[]  = {{get_icon(ICON_F2), "Tools"},
+                                             {get_icon(ICON_F3), "Info"},
+                                             {get_icon(ICON_F5), "Settings"}};
+    gui_element_icontext_t footer_right[] = {{NULL, "2/8 Move  YES Select"}};
+#elif defined(CONFIG_BSP_TARGET_HACKADAY2025)
+    gui_element_icontext_t footer_left[]  = {{get_icon(ICON_F2), "Tools"},
+                                             {get_icon(ICON_F3), "Info"},
+                                             {get_icon(ICON_F5), "Settings"},
+                                             {NULL, " Ctrl+"},
+                                             {get_icon(ICON_F1), "USB"}};
+    gui_element_icontext_t footer_right[] = {{NULL, "⏎ Select"}};
+#else
+    gui_element_icontext_t footer_left[]  = {{get_icon(ICON_F2), "Tools"},
+                                             {get_icon(ICON_F3), FOOTER_TEXT("Information", "Info")},
+                                             {get_icon(ICON_F5), "Settings"},
+                                             {get_icon(ICON_F6), FOOTER_TEXT("USB mode", "USB")}};
+    gui_element_icontext_t footer_right[] = {{NULL, FOOTER_TEXT("↑ / ↓ / ← / → | ⏎ Select", "⏎ Select")}};
 #endif
-                                {
-                                    execute_action(ACTION_USB_MODE);
-                                }
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_SUPER:
-                                execute_action(ACTION_APPS);
-                                rebuild(&menu);
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_LEFT:
-                                menu_navigate_previous(&menu);
-                                render(buffer, theme, &menu, position, true, false, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_RIGHT:
-                                menu_navigate_next(&menu);
-                                render(buffer, theme, &menu, position, true, false, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_UP:
-                                menu_navigate_previous_row(&menu, theme);
-                                render(buffer, theme, &menu, position, true, false, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_DOWN:
-                                menu_navigate_next_row(&menu, theme);
-                                render(buffer, theme, &menu, position, true, false, provisioned, name_match);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_RETURN:
-                            case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A:
-                            case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS: {
-                                uintptr_t arg = (uintptr_t)menu_get_callback_args(&menu, menu_get_position(&menu));
-                                if (arg >= ACTION_FAVORITE_APP && arg < ACTION_FAVORITE_APP + favorite_count) {
-                                    // returns only when the app could not be started
-                                    launch_app(buffer, theme, position, favorite_apps[arg - ACTION_FAVORITE_APP]);
-                                    rebuild(&menu);
-                                } else {
-                                    execute_action((menu_home_action_t)arg);
-                                    if (arg == ACTION_APPS || arg == ACTION_FAVORITES) rebuild(&menu);
-                                }
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                                break;
-                            }
-                            default:
-                                break;
-                        }
-                    }
-                    break;
-                }
-                case INPUT_EVENT_TYPE_ACTION:
-                    switch (event.args_action.type) {
-                        case BSP_INPUT_ACTION_TYPE_POWER_BUTTON:
-                            if (event.args_action.state) {
-                                power_button_latch = true;
-                            } else if (power_button_latch) {
-                                power_button_latch = false;
-                                charging_mode(buffer, theme);
-                                render(buffer, theme, &menu, position, false, true, provisioned, name_match);
-                            }
-                            break;
-                        default:
-                            break;
-                    }
-                    break;
-                default:
-                    break;
+
+    gui_screen_t screen = {
+        .header             = ((gui_element_icontext_t[]){{get_icon(ICON_HOME), "Home"}}),
+        .header_count       = 1,
+        .footer_left        = footer_left,
+        .footer_left_count  = sizeof(footer_left) / sizeof(footer_left[0]),
+        .footer_right       = footer_right,
+        .footer_right_count = sizeof(footer_right) / sizeof(footer_right[0]),
+        .on_input           = on_input,
+        .on_draw            = draw_status,
+        .user_ctx           = &state,
+    };
+    state.screen = &screen;
+
+    uintptr_t selected = ACTION_NONE;
+    while (1) {  // Home never leaves; it only leaves the screen to build the menu again
+        free_list_of_apps(state.favorites, state.favorite_count);
+        state.favorite_count = menu_apps_get_favorites(state.favorites, MAX_HOME_FAVORITES);
+
+        menu_t menu = {0};
+        build_menu(&menu, &state);
+        for (size_t i = 0; i < menu_get_length(&menu); i++) {
+            if ((uintptr_t)menu_get_callback_args(&menu, i) == selected) {
+                menu_set_position(&menu, i);  // Keep the selection on the same item
             }
-        } else {
-            render(buffer, theme, &menu, position, true, true, provisioned, name_match);
         }
+#ifdef CONFIG_LAUNCHER_HOME_AS_LIST
+        pgui_elem_t* items = gui_menu_build(&menu, false);
+        gui_list_set_horizontal_keys(items, true);  // Left/Right step through the list too, as before
+#else
+        pgui_elem_t* items = gui_menu_build(&menu, true);
+#endif
+        menu_free(&menu);
+        pgui_set_callback(items, on_accept);
+        pgui_set_userdata(items, &state);
+
+        screen.root = items;
+        gui_screen_run(&screen);
+
+        selected = (uintptr_t)pgui_get_userdata(pgui_child_get(items, pgui_get_selection(items)));
+        pgui_delete_recursive(items);  // Before the favorites are freed: the tiles use their icons
     }
 }

@@ -3,6 +3,8 @@
 #include "esp_log.h"
 #include "fastopen.h"
 #include "filesystem_utils.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "http_download.h"
 #include "icons.h"
 #include "menu/message_dialog.h"
@@ -12,7 +14,7 @@ static char const TAG[] = "icon_provisioning";
 
 #define ICON_EXT ".png"
 
-#if defined(CONFIG_BSP_TARGET_KAMI)
+#if defined(CONFIG_BSP_TARGET_KAMI) || defined(CONFIG_BSP_TARGET_CDC_BADGE)
 static char const icon_suffix[] = "_f_r_black_16";
 #else
 static char const icon_suffix[] = "_f_r_black_32";
@@ -114,7 +116,7 @@ esp_err_t download_icons(bool delete_old_files) {
 
     http_session_end(session);
 
-    busy_dialog(NULL, "Icon download successful",
+    busy_dialog(NULL, HEADER_TITLE("Icon download successful", "Icons downloaded"),
                 "The icons have been downloaded successfully.\r\nDevice will restart now.", true);
     bsp_power_set_radio_state(BSP_POWER_RADIO_STATE_OFF);
     vTaskDelay(pdMS_TO_TICKS(2000));

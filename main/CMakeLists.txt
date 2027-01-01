@@ -52,11 +52,14 @@ idf_component_register(
 		"main.c"
 		"common/display.c"
 		"common/theme.c"
+		"common/theme_derive.c"
+		"common/theme_presets.c"
 		"common/device.c"
 		
 		# Menus
 		"menu/home.c"
 		"menu/menu_helpers.c"
+		"menu/screen_run.c"
 		"menu/settings.c"
 		"menu/information.c"
 		"menu/tools.c"
@@ -80,8 +83,8 @@ idf_component_register(
 		"menu/menu_repository_client_project.c"
 		"menu/menu_wifi_info.c"
 		"menu/menu_power_information.c"
-		"menu/menu_filebrowser.c"
 		"menu/menu_hardware_test.c"
+		"menu/menu_filebrowser.c"
 		"menu/menu_radio_apps.c"
 		"menu/menu_brightness.c"
 		"menu/settings_repository.c"
@@ -89,6 +92,7 @@ idf_component_register(
 		"menu/lora_information.c"
 		"menu/owner.c"
 		"menu/settings_theme.c"
+		"menu/color_editor.c"
 		"menu/sensors.c"
 		"menu/signature_test.c"
 		"radio_ota.c"
@@ -113,6 +117,7 @@ idf_component_register(
 		"esp_efuse_custom_table.c"
 		"app_metadata_parser.c"
 		"http_download.c"
+		"repository_cache.c"
 		"repository_client.c"
 		"device_information.c"
 		"filesystem_utils.c"
@@ -129,6 +134,8 @@ idf_component_register(
 		"global_event_handler.c"
 		"bootloader_update.c"
 		"synthwave.c"
+		"mch2022_logo.c"
+		"hackaday2025_logo.c"
 
 		${extra_sources}
 

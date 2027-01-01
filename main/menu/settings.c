@@ -9,6 +9,7 @@
 #include "icons.h"
 #include "menu/information.h"
 #include "menu/menu_helpers.h"
+#include "menu/menu_repository_client.h"
 #include "menu/owner.h"
 #include "menu/tools.h"
 #include "menu/wifi.h"
@@ -32,6 +33,7 @@ typedef enum {
     ACTION_CLOCK,
     ACTION_REPOSITORY,
     ACTION_LORA,
+    ACTION_UPDATE_APPS,
     ACTION_FIRMWARE_UPDATE,
     ACTION_TOOLS,
     ACTION_INFO,
@@ -127,6 +129,9 @@ static bool on_action(void* action_arg, void* user_ctx) {
         case ACTION_LORA:
             menu_settings_lora();
             break;
+        case ACTION_UPDATE_APPS:
+            menu_repository_update_apps();
+            break;
         case ACTION_FIRMWARE_UPDATE:
             ota_update_stable();
             break;
@@ -186,14 +191,10 @@ void menu_settings(void) {
 #endif
     menu_insert_item_icon(&menu, "Tools", NULL, (void*)ACTION_TOOLS, -1, get_icon(ICON_SETTINGS));
     menu_insert_item_icon(&menu, "Info", NULL, (void*)ACTION_INFO, -1, get_icon(ICON_INFO));
+    menu_insert_item_icon(&menu, "Update apps", NULL, (void*)ACTION_UPDATE_APPS, -1, get_icon(ICON_DOWNLOADING));
     menu_insert_item_icon(&menu, "Update firmware", NULL, (void*)ACTION_FIRMWARE_UPDATE, -1,
                           get_icon(ICON_SYSTEM_UPDATE));
 
-#if defined(CONFIG_BSP_TARGET_KAMI)
-    menu_run_list(&menu, ((gui_element_icontext_t[]){{get_icon(ICON_SETTINGS), "Settings"}}), 1, MENU_FOOTER_BACK,
-                  MENU_FOOTER_NAV_SELECT, on_action, NULL, true);
-#else
     menu_run_grid(&menu, ((gui_element_icontext_t[]){{get_icon(ICON_SETTINGS), "Settings"}}), 1, MENU_FOOTER_BACK,
                   MENU_FOOTER_NAV_SELECT, on_action, NULL, true);
-#endif
 }

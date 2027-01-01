@@ -11,36 +11,38 @@
 #include "bsp/storage.h"
 #include "cJSON.h"
 #include "common/display.h"
+#include "common/theme.h"
 #include "device_settings.h"
 #include "esp_log.h"
-#include "gui_menu.h"
+#include "gui_elements.h"
 #include "gui_style.h"
 #include "icons.h"
 #include "menu/menu_helpers.h"
 #include "menu/message_dialog.h"
+#include "menu/screen_run.h"
 #include "nvs_settings.h"
 #include "pax_fonts.h"
+#include "pax_gfx.h"
 #include "pax_text.h"
 #include "pax_types.h"
 #include "repository_client.h"
 #include "sdkconfig.h"
-#include "shapes/pax_lines.h"
-
-#if defined(CONFIG_BSP_TARGET_TANMATSU)
-#include "dsi_panel_nicolaielectronics_st7701.h"
-#endif
 #if defined(CONFIG_BSP_TARGET_WHY2025)
-#include "common/theme.h"
 #include "filesystem_utils.h"
 #include "gamedata.h"
 #endif
 
+#if defined(CONFIG_BSP_TARGET_TANMATSU)
+#include "dsi_panel_nicolaielectronics_st7701.h"
+#endif
+
 static const char* TAG = "Repository client: project";
 
+// The screen's results (the rows, in this order)
 typedef enum {
-    ACTION_INSTALL = 0,
-    ACTION_INSTALL_SD,
-    ACTION_GAMEDATA,
+    ACTION_INSTALL_SD = 0,
+    ACTION_INSTALL,
+    ACTION_GAMEDATA,  // WHY2025: the game data packages the repository lists next to some games
 } menu_repository_client_project_action_t;
 
 typedef struct {
@@ -156,128 +158,70 @@ static void resolve_constraints(cJSON* project, install_constraints_t* out) {
     out->sd_required_warning = out->external_only && !out->sd_present;
 }
 
-static void render_project(pax_buf_t* buffer, gui_theme_t* theme, pax_vec2_t position, cJSON* project,
-                           const install_constraints_t* constraints) {
+// Font size and line pitch of the project's details: the menu font at its own size
+#define DETAILS_FONT_SIZE ((int)get_theme()->menu.text_font->default_size)
 
-    cJSON* name_obj         = cJSON_GetObjectItem(project, "name");
-    cJSON* description_obj  = cJSON_GetObjectItem(project, "description");
-    cJSON* version_obj      = cJSON_GetObjectItem(project, "version");
-    cJSON* author_obj       = cJSON_GetObjectItem(project, "author");
-    cJSON* license_type_obj = cJSON_GetObjectItem(project, "license_type");
+typedef struct {
+    cJSON*                       project;
+    const install_constraints_t* constraints;
+} details_screen_t;
 
-    float font_size = 16;
+static size_t details_line_count(const install_constraints_t* constraints) {
+    return (constraints->not_compatible || constraints->sd_required_warning) ? 6 : 5;
+}
 
-    char text_buffer[256];
-    snprintf(text_buffer, sizeof(text_buffer), "Name: %s", name_obj ? name_obj->valuestring : "Unknown");
-    pax_draw_text(buffer, theme->palette.color_foreground, theme->menu.text_font, font_size, position.x0,
-                  position.y0 + font_size * 0, text_buffer);
-    snprintf(text_buffer, sizeof(text_buffer), "Description: %s",
-             description_obj ? description_obj->valuestring : "Unknown");
-    pax_draw_text(buffer, theme->palette.color_foreground, theme->menu.text_font, font_size, position.x0,
-                  position.y0 + font_size * 1, text_buffer);
-    snprintf(text_buffer, sizeof(text_buffer), "Version: %s", version_obj ? version_obj->valuestring : "Unknown");
-    pax_draw_text(buffer, theme->palette.color_foreground, theme->menu.text_font, font_size, position.x0,
-                  position.y0 + font_size * 2, text_buffer);
-    snprintf(text_buffer, sizeof(text_buffer), "Author: %s", author_obj ? author_obj->valuestring : "Unknown");
-    pax_draw_text(buffer, theme->palette.color_foreground, theme->menu.text_font, font_size, position.x0,
-                  position.y0 + font_size * 3, text_buffer);
-    snprintf(text_buffer, sizeof(text_buffer), "License: %s",
-             license_type_obj ? license_type_obj->valuestring : "Unknown");
-    pax_draw_text(buffer, theme->palette.color_foreground, theme->menu.text_font, font_size, position.x0,
-                  position.y0 + font_size * 4, text_buffer);
+// The project's details, above the install locations, in the lines that fit (the reason a location can't be used is
+// also shown on its row)
+static void on_draw(gui_screen_t* screen, pax_buf_t* buffer, bool full) {
+    if (!full) {
+        return;
+    }
+    details_screen_t*            state       = screen->user_ctx;
+    const install_constraints_t* constraints = state->constraints;
+    gui_theme_t*                 theme       = get_theme();
+    pax_vec2_t                   position    = menu_calc_position(buffer, theme);
 
-    if (constraints != NULL && constraints->not_compatible) {
-        pax_draw_text(buffer, 0xFFFF0000, theme->menu.text_font, font_size, position.x0, position.y0 + font_size * 5,
-                      "Not compatible with this device");
-    } else if (constraints != NULL && constraints->sd_required_warning) {
-        pax_draw_text(buffer, 0xFFFF0000, theme->menu.text_font, font_size, position.x0, position.y0 + font_size * 5,
-                      "SD card is required for installation");
+    cJSON* name_obj         = cJSON_GetObjectItem(state->project, "name");
+    cJSON* description_obj  = cJSON_GetObjectItem(state->project, "description");
+    cJSON* version_obj      = cJSON_GetObjectItem(state->project, "version");
+    cJSON* author_obj       = cJSON_GetObjectItem(state->project, "author");
+    cJSON* license_type_obj = cJSON_GetObjectItem(state->project, "license_type");
+
+    char lines[6][256];
+    snprintf(lines[0], sizeof(lines[0]), "Name: %s", name_obj ? name_obj->valuestring : "Unknown");
+    snprintf(lines[1], sizeof(lines[1]), "Description: %s", description_obj ? description_obj->valuestring : "Unknown");
+    snprintf(lines[2], sizeof(lines[2]), "Version: %s", version_obj ? version_obj->valuestring : "Unknown");
+    snprintf(lines[3], sizeof(lines[3]), "Author: %s", author_obj ? author_obj->valuestring : "Unknown");
+    snprintf(lines[4], sizeof(lines[4]), "License: %s", license_type_obj ? license_type_obj->valuestring : "Unknown");
+    snprintf(lines[5], sizeof(lines[5]), "%s",
+             constraints->not_compatible ? "Not compatible with this device" : "SD card is required for installation");
+
+    size_t count = details_line_count(constraints);
+    size_t fits  = screen->reserve_top / DETAILS_FONT_SIZE;
+    for (size_t i = 0; i < count && i < fits; i++) {
+        pax_col_t color = i == 5 ? 0xFFFF0000 : theme->palette.color_foreground;
+        pax_draw_text(buffer, color, theme->menu.text_font, DETAILS_FONT_SIZE, position.x0,
+                      position.y0 + DETAILS_FONT_SIZE * i, lines[i]);
     }
 }
 
-// Draw a red "X" across one cell of the install location grid (slot 0 = SD, slot 1 = Internal).
-// Geometry must mirror menu_render_grid in components/gui/gui_menu_render.c.
-// Uses pax_simple_line (orientation-aware) — pax_draw_thick_line skips the buffer orientation
-// transform, which puts it in the wrong place on rotated displays like the Tanmatsu.
-static void draw_disabled_overlay(pax_buf_t* buffer, gui_theme_t* theme, pax_vec2_t menu_position, int slot,
-                                  int entry_count_x) {
-    int   entry_count_y = 1;
-    float entry_width =
-        ((menu_position.x1 - menu_position.x0) - (theme->menu.horizontal_margin * (entry_count_x + 1))) / entry_count_x;
-    float entry_height =
-        ((menu_position.y1 - menu_position.y0) - (theme->menu.vertical_margin * (entry_count_y + 1))) / entry_count_y;
-
-    float x = menu_position.x0 + theme->menu.horizontal_margin + (slot * (entry_width + theme->menu.horizontal_margin));
-    float y = menu_position.y0 + theme->menu.vertical_margin;
-
-    float     inset = 6.0f;
-    pax_col_t color = 0xFFFF0000;  // bright red
-
-    float ax0 = x + inset;
-    float ay0 = y + inset;
-    float ax1 = x + entry_width - inset;
-    float ay1 = y + entry_height - inset;
-    float bx0 = x + entry_width - inset;
-    float by0 = y + inset;
-    float bx1 = x + inset;
-    float by1 = y + entry_height - inset;
-
-    // Fake thick lines with parallel offsets perpendicular to the diagonals.
-    for (int o = -2; o <= 2; o++) {
-        pax_simple_line(buffer, color, ax0 + o, ay0 - o, ax1 + o, ay1 - o);
-        pax_simple_line(buffer, color, bx0 + o, by0 + o, bx1 + o, by1 + o);
+static gui_screen_input_t on_input(gui_screen_t* screen, bsp_input_event_t const* event) {
+    if (event->type != INPUT_EVENT_TYPE_NAVIGATION || !event->args_navigation.state) {
+        return GUI_SCREEN_INPUT_PASS;
     }
-}
-
-static void render(pax_buf_t* buffer, gui_theme_t* theme, menu_t* menu, bool partial, bool icons, cJSON* project,
-                   const install_constraints_t* constraints) {
-    int footer_height = theme->footer.height + (theme->footer.vertical_margin * 2);
-
-    if (!partial || icons) {
-#if defined(GAMEPAD_UI)
-        render_base_screen_statusbar(buffer, theme, !partial, !partial || icons, !partial,
-                                     ((gui_element_icontext_t[]){{get_icon(ICON_STOREFRONT), "Repository"}}), 1,
-                                     ((gui_element_icontext_t[]){{NULL, MCH2022_SYM_B " Back"}}), 1,
-                                     ((gui_element_icontext_t[]){{NULL, MCH2022_SYM_A " Select"}}), 1);
-#else
-        render_base_screen_statusbar(
-            buffer, theme, !partial, !partial || icons, !partial,
-            ((gui_element_icontext_t[]){{get_icon(ICON_STOREFRONT), "Repository"}}), 1,
-            ((gui_element_icontext_t[]){{get_icon(ICON_ESC), "/"}, {get_icon(ICON_F1), "Back"}}), 2,
-            ((gui_element_icontext_t[]){{NULL, "← / → | ⏎ Select"}}), 1);
-#endif
+    switch (event->args_navigation.key) {
+        case BSP_INPUT_NAVIGATION_KEY_ESC:
+        case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_B:
+            gui_screen_exit(screen, GUI_SCREEN_RESULT_BACK);
+            return GUI_SCREEN_INPUT_HANDLED;
+        case BSP_INPUT_NAVIGATION_KEY_RETURN:
+        case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A:
+        case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS:
+            gui_screen_exit(screen, (int)pgui_get_selection(screen->root));
+            return GUI_SCREEN_INPUT_HANDLED;
+        default:
+            return GUI_SCREEN_INPUT_PASS;
     }
-
-    // Description
-    pax_vec2_t desc_position = menu_calc_position(buffer, theme);
-
-    render_project(buffer, theme, desc_position, project, constraints);
-
-    // Menu
-    pax_vec2_t menu_position = {
-        .x0 = pax_buf_get_width(buffer) - theme->menu.horizontal_margin - theme->menu.horizontal_padding - 400,
-        .y0 = pax_buf_get_height(buffer) - footer_height - theme->menu.vertical_margin - theme->menu.vertical_padding -
-              128,
-        .x1 = pax_buf_get_width(buffer) - theme->menu.horizontal_margin - theme->menu.horizontal_padding,
-        .y1 = pax_buf_get_height(buffer) - footer_height - theme->menu.vertical_margin - theme->menu.vertical_padding,
-    };
-
-    gui_theme_t modified_theme                = *theme;
-    modified_theme.menu.grid_horizontal_count = menu_get_length(menu);
-    modified_theme.menu.grid_vertical_count   = 1;
-    menu_render_grid(buffer, menu, menu_position, &modified_theme, partial);
-
-    if (constraints != NULL) {
-        if (constraints->sd_disabled) {
-            draw_disabled_overlay(buffer, theme, menu_position, 0, menu_get_length(menu));
-        }
-        if (constraints->internal_disabled) {
-            draw_disabled_overlay(buffer, theme, menu_position, 1, menu_get_length(menu));
-        }
-    }
-
-    // Blit
-    display_blit_buffer(buffer);
 }
 
 static void download_callback(size_t download_position, size_t file_size, const char* status_text) {
@@ -285,8 +229,7 @@ static void download_callback(size_t download_position, size_t file_size, const 
         ESP_LOGD(TAG, "Download callback called with file_size == 0");
         return;
     }
-    // 64 bits: 100 * a position past 43 MB does not fit in a 32-bit size_t.
-    uint8_t        percentage      = (uint8_t)((uint64_t)download_position * 100 / file_size);
+    uint8_t        percentage      = 100 * download_position / file_size;
     static uint8_t last_percentage = 0;
     if (percentage == last_percentage) {
         return;  // No change, no need to update
@@ -300,6 +243,177 @@ static void download_callback(size_t download_position, size_t file_size, const 
 // Find the interpreter slug for the current device from project metadata.
 // Returns NULL if the app is not a script type or has no interpreter.
 // The returned string points into the cJSON tree — do not free.
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+// ---- Game data (WHY2025) ---------------------------------------------------------------------------------------------
+// The WHY2025 repository lists game data next to some games ("gamedata", see gamedata.c): a list of the packages with
+// ticks, Return ticks, F4 downloads the ticked ones to the SD card in a row.
+
+static bool has_gamedata(cJSON* project) {
+    cJSON* list = cJSON_GetObjectItem(project, "gamedata");
+    return cJSON_IsArray(list) && cJSON_GetArraySize(list) > 0;
+}
+
+#define GAMEDATA_MAX 24
+
+typedef struct {
+    cJSON*                 pkg[GAMEDATA_MAX];
+    bool                   ticked[GAMEDATA_MAX];
+    bool                   on_card[GAMEDATA_MAX];
+    int                    count;
+    char                   summary[48];
+    gui_element_icontext_t footer_left[3];
+} gamedata_list_t;
+
+// The folder a package fills, below /sd: "folder" for game data, else "unpack_to" (e.g. scummvm/engines/)
+static const char* gamedata_folder(cJSON* pkg) {
+    cJSON* folder = cJSON_GetObjectItem(pkg, "folder");
+    if (cJSON_IsString(folder)) return folder->valuestring;
+    cJSON* to = cJSON_GetObjectItem(pkg, "unpack_to");
+    return cJSON_IsString(to) ? to->valuestring : "";
+}
+
+static double gamedata_mb(cJSON* pkg) {
+    cJSON* size = cJSON_GetObjectItem(pkg, "size");
+    return cJSON_IsNumber(size) ? size->valuedouble / 1048576.0 : 0.0;
+}
+
+static void gamedata_update(gamedata_list_t* list, pgui_elem_t* root) {
+    int    n  = 0;
+    double mb = 0;
+    for (int i = 0; i < list->count; i++) {
+        if (list->ticked[i]) {
+            n++;
+            mb += gamedata_mb(list->pkg[i]);
+        }
+        pgui_elem_t* item = pgui_child_get(root, i);
+        if (item != NULL) {
+            gui_item_set_right_text(item, list->ticked[i] ? "[x]" : (list->on_card[i] ? "on card [ ]" : "[ ]"));
+        }
+    }
+    snprintf(list->summary, sizeof(list->summary), "Download %d (%.0f MB)", n, mb);
+}
+
+static void gamedata_download(const gamedata_list_t* list) {
+    int total = 0, done = 0, failed = 0;
+    for (int i = 0; i < list->count; i++) total += list->ticked[i];
+    char failures[160] = "";
+    for (int i = 0; i < list->count; i++) {
+        if (!list->ticked[i]) continue;
+        done++;
+        char prefix[16];
+        snprintf(prefix, sizeof(prefix), "%d/%d", done, total);
+        busy_dialog(get_icon(ICON_DOWNLOADING), "Game data", "Downloading...", true);
+        if (gamedata_install(list->pkg[i], prefix, download_callback) != ESP_OK) {
+            failed++;
+            cJSON* id = cJSON_GetObjectItem(list->pkg[i], "id");
+            size_t l  = strlen(failures);
+            snprintf(failures + l, sizeof(failures) - l, "%s%s", l ? ", " : "",
+                     cJSON_IsString(id) ? id->valuestring : "?");
+        }
+    }
+    char msg[256];
+    if (failed == 0) {
+        snprintf(msg, sizeof(msg), "%d package%s installed on the SD card.", total, total == 1 ? "" : "s");
+        message_dialog(get_icon(ICON_STOREFRONT), "Game data", msg, "OK");
+    } else {
+        snprintf(msg, sizeof(msg), "%d of %d failed: %s. Check WiFi and free space on the card.", failed, total,
+                 failures);
+        message_dialog(get_icon(ICON_ERROR), "Game data", msg, "OK");
+    }
+}
+
+#define GAMEDATA_RESULT_DOWNLOAD 1
+
+static gui_screen_input_t gamedata_on_input(gui_screen_t* screen, bsp_input_event_t const* event) {
+    gamedata_list_t* list = screen->user_ctx;
+    if (event->type != INPUT_EVENT_TYPE_NAVIGATION || !event->args_navigation.state) {
+        return GUI_SCREEN_INPUT_PASS;
+    }
+    switch (event->args_navigation.key) {
+        case BSP_INPUT_NAVIGATION_KEY_RETURN:
+        case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A:
+        case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS: {
+            ptrdiff_t i = pgui_get_selection(screen->root);
+            if (i >= 0 && i < list->count) {
+                list->ticked[i] = !list->ticked[i];
+                gamedata_update(list, screen->root);
+            }
+            return GUI_SCREEN_INPUT_REDRAW;  // The footer's total changed
+        }
+        case BSP_INPUT_NAVIGATION_KEY_F4:
+        case BSP_INPUT_NAVIGATION_KEY_START:
+            for (int i = 0; i < list->count; i++) {
+                if (list->ticked[i]) {
+                    gui_screen_exit(screen, GAMEDATA_RESULT_DOWNLOAD);
+                    break;
+                }
+            }
+            return GUI_SCREEN_INPUT_HANDLED;
+        default:
+            return GUI_SCREEN_INPUT_PASS;
+    }
+}
+
+static void offer_gamedata(cJSON* project, bool sd_present) {
+    cJSON* packages = cJSON_GetObjectItem(project, "gamedata");
+    if (!cJSON_IsArray(packages)) return;
+    if (!sd_present) {
+        message_dialog(get_icon(ICON_ERROR), "Game data", "Insert an SD card: game data goes there.", "OK");
+        return;
+    }
+    gamedata_list_t* list = calloc(1, sizeof(gamedata_list_t));
+    pgui_elem_t*     root = gui_list_new();
+    if (list == NULL || root == NULL) {
+        free(list);
+        if (root != NULL) pgui_delete_recursive(root);
+        return;
+    }
+    cJSON* pkg = NULL;
+    cJSON_ArrayForEach(pkg, packages) {
+        if (list->count == GAMEDATA_MAX) break;
+        int    i = list->count++;
+        char   path[160];
+        cJSON* title = cJSON_GetObjectItem(pkg, "title");
+        cJSON* req   = cJSON_GetObjectItem(pkg, "required");
+        snprintf(path, sizeof(path), "/sd/%s", gamedata_folder(pkg));
+        size_t pl = strlen(path);
+        if (pl > 4 && path[pl - 1] == '/') path[pl - 1] = 0;
+        list->pkg[i]     = pkg;
+        list->on_card[i] = fs_utils_exists(path);
+        list->ticked[i]  = cJSON_IsTrue(req) && !list->on_card[i];  // What the app needs, if missing
+        char label[128];
+        snprintf(label, sizeof(label), "%s (%.1f MB)", cJSON_IsString(title) ? title->valuestring : "Game data",
+                 gamedata_mb(pkg));
+        pgui_elem_t* item = gui_list_item_new(label, NULL);
+        if (item != NULL) pgui_child_append(root, item);
+    }
+    gamedata_update(list, root);
+    gui_container_select(root, 0);
+    list->footer_left[0] = (gui_element_icontext_t){get_icon(ICON_ESC), "/"};
+    list->footer_left[1] = (gui_element_icontext_t){get_icon(ICON_F1), "Back"};
+    list->footer_left[2] = (gui_element_icontext_t){get_icon(ICON_F4), list->summary};
+    static gui_element_icontext_t footer_right[] = {{NULL, "↑ / ↓ | ⏎ Tick"}};
+    gui_screen_t screen = {
+        .root               = root,
+        .header             = ((gui_element_icontext_t[]){{get_icon(ICON_DOWNLOADING), "Game data"}}),
+        .header_count       = 1,
+        .footer_left        = list->footer_left,
+        .footer_left_count  = 3,
+        .footer_right       = footer_right,
+        .footer_right_count = 1,
+        .home_is_back       = true,
+        .on_input           = gamedata_on_input,
+        .user_ctx           = list,
+    };
+    int result = gui_screen_run(&screen);
+    pgui_delete_recursive(root);
+    if (result == GAMEDATA_RESULT_DOWNLOAD) {
+        gamedata_download(list);
+    }
+    free(list);
+}
+#endif
+
 static const char* find_interpreter_slug(cJSON* project) {
     cJSON* application = find_application_for_device(project);
     if (application == NULL) {
@@ -324,13 +438,11 @@ static bool interpreter_available(const char* interpreter_slug) {
     return app_mgmt_has_binary_in_install_dir(interpreter_slug);
 }
 
-static const char* menu_repository_client_project_impl(pax_buf_t* buffer, gui_theme_t* theme, cJSON* wrapper,
-                                                       bool is_plugin, bool is_interpreter_install);
+static const char* menu_repository_client_project_impl(cJSON* wrapper, bool is_plugin, bool is_interpreter_install);
 
 // Prompt user to install the interpreter using the standard project install dialog.
 // Must be called at a shallow stack depth — see the header comment for why.
-void menu_repository_client_prompt_install_interpreter(pax_buf_t* buffer, gui_theme_t* theme,
-                                                       const char* interpreter_slug) {
+void menu_repository_client_prompt_install_interpreter(const char* interpreter_slug) {
     char msg[128];
     snprintf(msg, sizeof(msg), "This app requires interpreter '%s'.\nInstall it?", interpreter_slug);
     message_dialog_return_type_t result = adv_dialog_yes_no(get_icon(ICON_HELP), "Interpreter needed", msg);
@@ -359,7 +471,7 @@ void menu_repository_client_prompt_install_interpreter(pax_buf_t* buffer, gui_th
     // Marked as an interpreter install so this can't itself report (and have the caller chain
     // into) another interpreter prompt: metadata that forms a cycle (an interpreter that lists
     // itself, or two interpreters requiring each other) would otherwise chain indefinitely.
-    menu_repository_client_project_impl(buffer, theme, wrapper, false, true);
+    menu_repository_client_project_impl(wrapper, false, true);
     cJSON_Delete(wrapper);
 }
 
@@ -368,173 +480,6 @@ void menu_repository_client_prompt_install_interpreter(pax_buf_t* buffer, gui_th
 // Installing it is deliberately left to the caller rather than done here: doing it here would
 // nest a second full install (with its own HTTPS/TLS handshake) inside this call's still-live
 // stack frame, which is exactly what caused a stack overflow in practice (see header comment).
-#if defined(CONFIG_BSP_TARGET_WHY2025)
-// The WHY2025 repository lists game data next to some games ("gamedata", see gamedata.c): offer each package.
-static bool has_gamedata(cJSON* project) {
-    cJSON* list = cJSON_GetObjectItem(project, "gamedata");
-    return cJSON_IsArray(list) && cJSON_GetArraySize(list) > 0;
-}
-
-#define GAMEDATA_MAX 24
-
-typedef struct {
-    cJSON* pkg[GAMEDATA_MAX];
-    bool   ticked[GAMEDATA_MAX];
-    bool   on_card[GAMEDATA_MAX];
-    int    count;
-} gamedata_list_t;
-
-// The folder a package fills, below /sd: "folder" for game data, else "unpack_to" (e.g. scummvm/engines/).
-static const char* gamedata_folder(cJSON* pkg) {
-    cJSON* folder = cJSON_GetObjectItem(pkg, "folder");
-    if (cJSON_IsString(folder)) return folder->valuestring;
-    cJSON* to = cJSON_GetObjectItem(pkg, "unpack_to");
-    return cJSON_IsString(to) ? to->valuestring : "";
-}
-
-static double gamedata_mb(cJSON* pkg) {
-    cJSON* size = cJSON_GetObjectItem(pkg, "size");
-    return cJSON_IsNumber(size) ? size->valuedouble / 1048576.0 : 0.0;
-}
-
-static void gamedata_render(menu_t* menu, pax_vec2_t position, bool partial, const gamedata_list_t* list) {
-    pax_buf_t*   buffer = display_get_buffer();
-    gui_theme_t* theme  = get_theme();
-    int          n      = 0;
-    double       mb     = 0;
-    for (int i = 0; i < list->count; i++) {
-        if (list->ticked[i]) {
-            n++;
-            mb += gamedata_mb(list->pkg[i]);
-        }
-    }
-    char summary[48];
-    snprintf(summary, sizeof(summary), "Download %d (%.0f MB)", n, mb);
-    render_base_screen_statusbar(buffer, theme, !partial, true, true,
-                                 ((gui_element_icontext_t[]){{get_icon(ICON_DOWNLOADING), "Game data"}}), 1,
-                                 ((gui_element_icontext_t[]){{get_icon(ICON_ESC), "/"},
-                                                             {get_icon(ICON_F1), "Back"},
-                                                             {get_icon(ICON_F4), summary}}),
-                                 3, ((gui_element_icontext_t[]){{NULL, "↑ / ↓ | ⏎ Tick"}}), 1);
-    menu_render(buffer, menu, position, theme, partial);
-    display_blit_buffer(buffer);
-}
-
-static void gamedata_set_mark(menu_t* menu, const gamedata_list_t* list, int i) {
-    const char* mark = list->ticked[i] ? "[x]" : (list->on_card[i] ? "on card [ ]" : "[ ]");
-    menu_set_right_aligned_text(menu, i, mark);
-}
-
-static void gamedata_download(const gamedata_list_t* list) {
-    int total = 0, done = 0, failed = 0;
-    for (int i = 0; i < list->count; i++) total += list->ticked[i];
-    char failures[160] = "";
-    for (int i = 0; i < list->count; i++) {
-        if (!list->ticked[i]) continue;
-        done++;
-        char prefix[16];
-        snprintf(prefix, sizeof(prefix), "%d/%d", done, total);
-        busy_dialog(get_icon(ICON_DOWNLOADING), "Game data", "Downloading...", true);
-        if (gamedata_install(list->pkg[i], prefix, download_callback) != ESP_OK) {
-            failed++;
-            cJSON* id = cJSON_GetObjectItem(list->pkg[i], "id");
-            size_t l  = strlen(failures);
-            snprintf(failures + l, sizeof(failures) - l, "%s%s", l ? ", " : "", cJSON_IsString(id) ? id->valuestring : "?");
-        }
-    }
-    char msg[256];
-    if (failed == 0) {
-        snprintf(msg, sizeof(msg), "%d package%s installed on the SD card.", total, total == 1 ? "" : "s");
-        message_dialog(get_icon(ICON_STOREFRONT), "Game data", msg, "OK");
-    } else {
-        snprintf(msg, sizeof(msg), "%d of %d failed: %s. Check WiFi and free space on the card.", failed, total,
-                 failures);
-        message_dialog(get_icon(ICON_ERROR), "Game data", msg, "OK");
-    }
-}
-
-// A list of the project's packages with ticks: Enter ticks, F4 downloads all ticked ones in a row.
-static void offer_gamedata(cJSON* project, bool sd_present) {
-    cJSON* packages = cJSON_GetObjectItem(project, "gamedata");
-    if (!cJSON_IsArray(packages)) return;
-    if (!sd_present) {
-        message_dialog(get_icon(ICON_ERROR), "Game data", "Insert an SD card: game data goes there.", "OK");
-        return;
-    }
-    gamedata_list_t* list = calloc(1, sizeof(gamedata_list_t));
-    if (list == NULL) return;
-    menu_t menu = {0};
-    menu_initialize(&menu);
-    cJSON* pkg = NULL;
-    cJSON_ArrayForEach(pkg, packages) {
-        if (list->count == GAMEDATA_MAX) break;
-        int    i       = list->count++;
-        char   path[160];
-        cJSON* title = cJSON_GetObjectItem(pkg, "title");
-        cJSON* req   = cJSON_GetObjectItem(pkg, "required");
-        snprintf(path, sizeof(path), "/sd/%s", gamedata_folder(pkg));
-        size_t pl = strlen(path);
-        if (pl > 4 && path[pl - 1] == '/') path[pl - 1] = 0;
-        list->pkg[i]     = pkg;
-        list->on_card[i] = fs_utils_exists(path);
-        list->ticked[i]  = cJSON_IsTrue(req) && !list->on_card[i];  // what the app needs, if missing
-        char label[128];
-        snprintf(label, sizeof(label), "%s (%.1f MB)", cJSON_IsString(title) ? title->valuestring : "Game data",
-                 gamedata_mb(pkg));
-        menu_insert_item(&menu, label, NULL, (void*)(intptr_t)i, -1);
-        gamedata_set_mark(&menu, list, i);
-    }
-
-    QueueHandle_t input_event_queue = NULL;
-    ESP_ERROR_CHECK(bsp_input_get_queue(&input_event_queue));
-    pax_vec2_t position = menu_calc_position(display_get_buffer(), get_theme());
-    gamedata_render(&menu, position, false, list);
-    bool running = true;
-    while (running) {
-        bsp_input_event_t event;
-        if (xQueueReceive(input_event_queue, &event, pdMS_TO_TICKS(1000)) != pdTRUE) continue;
-        if (event.type != INPUT_EVENT_TYPE_NAVIGATION || !event.args_navigation.state) continue;
-        switch (event.args_navigation.key) {
-            case BSP_INPUT_NAVIGATION_KEY_ESC:
-            case BSP_INPUT_NAVIGATION_KEY_F1:
-            case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_B:
-                running = false;
-                break;
-            case BSP_INPUT_NAVIGATION_KEY_UP:
-                menu_navigate_previous(&menu);
-                gamedata_render(&menu, position, true, list);
-                break;
-            case BSP_INPUT_NAVIGATION_KEY_DOWN:
-                menu_navigate_next(&menu);
-                gamedata_render(&menu, position, true, list);
-                break;
-            case BSP_INPUT_NAVIGATION_KEY_RETURN:
-            case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A:
-            case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS: {
-                int i           = (int)menu_get_position(&menu);
-                list->ticked[i] = !list->ticked[i];
-                gamedata_set_mark(&menu, list, i);
-                gamedata_render(&menu, position, false, list);
-                break;
-            }
-            case BSP_INPUT_NAVIGATION_KEY_F4:
-            case BSP_INPUT_NAVIGATION_KEY_START: {
-                bool any = false;
-                for (int i = 0; i < list->count; i++) any |= list->ticked[i];
-                if (!any) break;
-                gamedata_download(list);
-                running = false;
-                break;
-            }
-            default:
-                break;
-        }
-    }
-    menu_free(&menu);
-    free(list);
-}
-#endif
-
 static bool execute_action(menu_repository_client_project_action_t action, cJSON* wrapper, bool is_plugin,
                            bool is_interpreter_install, const install_constraints_t* constraints,
                            const char** out_interpreter_slug) {
@@ -560,11 +505,6 @@ static bool execute_action(menu_repository_client_project_action_t action, cJSON
             location = is_plugin ? APP_MGMT_LOCATION_INTERNAL_PLUGINS : APP_MGMT_LOCATION_INTERNAL;
             loc_text = "internal memory";
             break;
-#if defined(CONFIG_BSP_TARGET_WHY2025)
-        case ACTION_GAMEDATA:
-            offer_gamedata(project, constraints == NULL || constraints->sd_present);
-            return false;  // stay on the project page
-#endif
         case ACTION_INSTALL_SD:
             if (constraints != NULL && constraints->sd_disabled) {
                 const char* msg = constraints->internal_only ? "This app must be installed on internal memory."
@@ -598,11 +538,6 @@ static bool execute_action(menu_repository_client_project_action_t action, cJSON
     char success_msg[64];
     snprintf(success_msg, sizeof(success_msg), "%s successfully installed", item_type);
     message_dialog(get_icon(ICON_STOREFRONT), "Repository", success_msg, "OK");
-#if defined(CONFIG_BSP_TARGET_WHY2025)
-    if (!is_plugin && project != NULL && has_gamedata(project)) {
-        offer_gamedata(project, constraints == NULL || constraints->sd_present);
-    }
-#endif
 
     // Check if this is a script app that needs an interpreter (not applicable for plugins, and
     // not while we're already installing an interpreter on behalf of another app). Reported to
@@ -617,8 +552,7 @@ static bool execute_action(menu_repository_client_project_action_t action, cJSON
     return true;
 }
 
-static const char* menu_repository_client_project_impl(pax_buf_t* buffer, gui_theme_t* theme, cJSON* wrapper,
-                                                       bool is_plugin, bool is_interpreter_install) {
+static const char* menu_repository_client_project_impl(cJSON* wrapper, bool is_plugin, bool is_interpreter_install) {
     busy_dialog(get_icon(ICON_STOREFRONT), "Repository", "Rendering project...", true);
 
     cJSON* project = cJSON_GetObjectItem(wrapper, "project");
@@ -630,72 +564,97 @@ static const char* menu_repository_client_project_impl(pax_buf_t* buffer, gui_th
     install_constraints_t constraints = {0};
     resolve_constraints(project, &constraints);
 
-    QueueHandle_t input_event_queue = NULL;
-    ESP_ERROR_CHECK(bsp_input_get_queue(&input_event_queue));
-
-    menu_t menu = {0};
-    menu_initialize(&menu);
-    menu_insert_item(&menu, "Install on\nSD card", NULL, (void*)ACTION_INSTALL_SD, -1);
-    menu_insert_item(&menu, "Install on\nInternal memory", NULL, (void*)ACTION_INSTALL, -1);
-#if defined(CONFIG_BSP_TARGET_WHY2025)
-    if (has_gamedata(project)) {
-        menu_insert_item(&menu, "Game data\n(SD card)", NULL, (void*)ACTION_GAMEDATA, -1);
-    }
+#if defined(GAMEPAD_UI)
+    static gui_element_icontext_t footer_left[]  = {{NULL, MCH2022_SYM_B " Back"}};
+    static gui_element_icontext_t footer_right[] = {{NULL, MCH2022_SYM_A " Install"}};
+#else
+    gui_element_icontext_t        footer_left[]  = {{get_icon(ICON_ESC), "/"}, {get_icon(ICON_F1), "Back"}};
+    static gui_element_icontext_t footer_right[] = {{NULL, "↑ / ↓ | ⏎ Install"}};
 #endif
-    menu_set_position(&menu, constraints.default_internal ? 1 : 0);
 
-    render(buffer, theme, &menu, false, true, project, &constraints);
-    while (1) {
-        bsp_input_event_t event;
-        if (xQueueReceive(input_event_queue, &event, pdMS_TO_TICKS(MENU_INPUT_REFRESH_TIMEOUT)) == pdTRUE) {
-            switch (event.type) {
-                case INPUT_EVENT_TYPE_NAVIGATION: {
-                    if (event.args_navigation.state) {
-                        switch (event.args_navigation.key) {
-                            case BSP_INPUT_NAVIGATION_KEY_ESC:
-                            case BSP_INPUT_NAVIGATION_KEY_F1:
-                            case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_B:
-                            case BSP_INPUT_NAVIGATION_KEY_HOME:
-                                menu_free(&menu);
-                                return NULL;
-                            case BSP_INPUT_NAVIGATION_KEY_LEFT:
-                                menu_navigate_previous(&menu);
-                                render(buffer, theme, &menu, true, false, project, &constraints);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_RIGHT:
-                                menu_navigate_next(&menu);
-                                render(buffer, theme, &menu, true, false, project, &constraints);
-                                break;
-                            case BSP_INPUT_NAVIGATION_KEY_RETURN:
-                            case BSP_INPUT_NAVIGATION_KEY_GAMEPAD_A:
-                            case BSP_INPUT_NAVIGATION_KEY_JOYSTICK_PRESS: {
-                                void*       arg = menu_get_callback_args(&menu, menu_get_position(&menu));
-                                const char* needed_interpreter = NULL;
-                                bool        installed =
-                                    execute_action((menu_repository_client_project_action_t)arg, wrapper, is_plugin,
-                                                   is_interpreter_install, &constraints, &needed_interpreter);
-                                if (installed) {
-                                    menu_free(&menu);
-                                    return needed_interpreter;
-                                }
-                                render(buffer, theme, &menu, false, true, project, &constraints);
-                                break;
-                            }
-                            default:
-                                break;
-                        }
-                    }
-                    break;
-                }
-                default:
-                    break;
-            }
+    // The details take the lines that fit above the two install locations
+    gui_theme_t* theme       = get_theme();
+    pax_vec2_t   area        = menu_calc_position(display_get_buffer(), theme);
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    int list_height = (has_gamedata(project) ? 3 : 2) * theme->menu.list_entry_height;  // And the game data row
+#else
+    int list_height = 2 * theme->menu.list_entry_height;
+#endif
+    int          available   = (int)(area.y1 - area.y0) - list_height;
+    int          lines       = (int)details_line_count(&constraints);
+    int          reserve_top = (lines * DETAILS_FONT_SIZE) + (DETAILS_FONT_SIZE / 2);
+    if (reserve_top > available) {
+        reserve_top = available > 0 ? (available / DETAILS_FONT_SIZE) * DETAILS_FONT_SIZE : 0;
+    }
+
+    size_t position = constraints.default_internal ? ACTION_INSTALL : ACTION_INSTALL_SD;
+    while (true) {
+        const char* sd_reason       = NULL;
+        const char* internal_reason = NULL;
+        if (constraints.not_compatible) {
+            sd_reason       = "Not compatible";
+            internal_reason = "Not compatible";
         } else {
-            render(buffer, theme, &menu, true, true, project, &constraints);
+            if (constraints.sd_disabled) {
+                sd_reason = constraints.internal_only ? "Internal only" : "No SD card";
+            }
+            if (constraints.internal_disabled) {
+                internal_reason = "SD card only";
+            }
+        }
+        pgui_elem_t* list          = gui_list_new();
+        pgui_elem_t* sd_item       = gui_list_item_new("SD card", NULL);
+        pgui_elem_t* internal_item = gui_list_item_new("Internal memory", NULL);
+        gui_item_set_right_text(sd_item, sd_reason);
+        gui_item_set_right_text(internal_item, internal_reason);
+        pgui_child_append(list, sd_item);
+        pgui_child_append(list, internal_item);
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+        if (has_gamedata(project)) {
+            pgui_elem_t* gamedata_item = gui_list_item_new("Game data", NULL);
+            gui_item_set_right_text(gamedata_item, "on the SD card");
+            pgui_child_append(list, gamedata_item);
+        }
+#endif
+        gui_container_select(list, position);
+
+        details_screen_t state  = {.project = project, .constraints = &constraints};
+        gui_screen_t     screen = {
+                .root               = list,
+                .header             = ((gui_element_icontext_t[]){{get_icon(ICON_STOREFRONT), "Repository"}}),
+                .header_count       = 1,
+                .footer_left        = footer_left,
+                .footer_left_count  = sizeof(footer_left) / sizeof(footer_left[0]),
+                .footer_right       = footer_right,
+                .footer_right_count = sizeof(footer_right) / sizeof(footer_right[0]),
+                .home_is_back       = true,
+                .reserve_top        = reserve_top,
+                .on_input           = on_input,
+                .on_draw            = on_draw,
+                .user_ctx           = &state,
+        };
+        int result = gui_screen_run(&screen);
+        position   = pgui_get_selection(list);
+        pgui_delete_recursive(list);
+        if (result == GUI_SCREEN_RESULT_BACK) {
+            return NULL;
+        }
+
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+        if (result == ACTION_GAMEDATA) {
+            offer_gamedata(project, constraints.sd_present);
+            continue;
+        }
+#endif
+        // Installing happens here, after the screen loop has returned (see menu_repository_client_project.h)
+        const char* needed_interpreter = NULL;
+        if (execute_action((menu_repository_client_project_action_t)result, wrapper, is_plugin, is_interpreter_install,
+                           &constraints, &needed_interpreter)) {
+            return needed_interpreter;
         }
     }
 }
 
-const char* menu_repository_client_project(pax_buf_t* buffer, gui_theme_t* theme, cJSON* wrapper, bool is_plugin) {
-    return menu_repository_client_project_impl(buffer, theme, wrapper, is_plugin, false);
+const char* menu_repository_client_project(cJSON* wrapper, bool is_plugin) {
+    return menu_repository_client_project_impl(wrapper, is_plugin, false);
 }

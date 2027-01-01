@@ -1,142 +1,100 @@
+#include "theme.h"
 #include "chakrapetchmedium.h"
-#include "common/theme.h"
+#include "common/display.h"
+#include "device_information.h"
 #include "gui_style.h"
 #include "nvs_settings.h"
 #include "nvs_settings_helpers.h"
 #include "pax_gfx.h"
 #include "rajdhani.h"
+#include "theme_derive.h"
+#include "theme_presets.h"
 #include "sdkconfig.h"
 
 gui_theme_t theme = {0};
 
-uint32_t theme_current(void) {
-#if defined(CONFIG_BSP_TARGET_WHY2025)
-    uint32_t def = THEME_TERMINAL;
-#else
-    uint32_t def = THEME_BLACK;
+void theme_get_automatic_colors(pax_col_t* out_base, pax_col_t* out_accent) {
+    *out_base   = THEME_COLOR_BLACK;
+    *out_accent = THEME_COLOR_NONE;
+#if defined(CONFIG_BSP_TARGET_TANMATSU)
+    // Only Tanmatsu has the device identity (with the case color) in its eFuses
+    device_identity_t identity = {0};
+    if (read_device_identity(&identity) == ESP_OK) {
+        theme_default_from_identity(identity.color, out_base, out_accent);
+    }
+#elif defined(CONFIG_BSP_TARGET_HACKADAY2025)
+    *out_base   = THEME_COLOR_BLUE;
+    *out_accent = THEME_COLOR_ORANGE;
+#elif defined(CONFIG_BSP_TARGET_MCH2022)
+    *out_base   = THEME_COLOR_BLACK;
+    *out_accent = THEME_COLOR_PURPLE;
 #endif
-    uint32_t value = def;
-    nvs_settings_get_u32("owner.theme", def, &value);
-    return value;
 }
 
-pax_col_t theme_icon_color(void) {
-    return theme_current() == THEME_BLACK ? 0 : theme.palette.color_foreground;
+bool theme_get_automatic_dark(void) {
+#if defined(CONFIG_BSP_TARGET_TANMATSU)
+    device_identity_t identity = {0};
+    if (read_device_identity(&identity) == ESP_OK) {
+        return theme_default_dark_from_identity(identity.color);
+    }
+    return true;
+#elif defined(CONFIG_BSP_TARGET_MCH2022) || defined(CONFIG_BSP_TARGET_HACKADAY2025)
+    return true;
+#else
+    return false;
+#endif
+}
+
+void theme_get_input(theme_input_t* out) {
+    pax_col_t auto_base, auto_accent;
+    theme_get_automatic_colors(&auto_base, &auto_accent);
+    uint32_t base   = THEME_COLOR_NONE;
+    uint32_t accent = THEME_COLOR_NONE;
+    bool     dark   = false;
+    nvs_settings_get_theme_base(&base);
+    nvs_settings_get_theme_accent(&accent);
+    nvs_settings_get_theme_dark(theme_get_automatic_dark(), &dark);
+    out->base   = base != THEME_COLOR_NONE ? base : auto_base;
+    out->accent = accent != THEME_COLOR_NONE ? accent : auto_accent;
+    out->dark   = dark && !display_is_epaper();  // E-paper is light only
 }
 
 void theme_initialize(void) {
-    gui_palette_t palette = {
-        .color_foreground          = 0xFF340132,  // #340132
-        .color_background          = 0xFFEEEAEE,  // #EEEAEE
-        .color_active_foreground   = 0xFF340132,  // #340132
-        .color_active_background   = 0xFFFFFFFF,  // #FFFFFF
-        .color_highlight_primary   = 0xFF01BC99,  // #01BC99
-        .color_highlight_secondary = 0xFFFFCF53,  // #FFCF53
-        .color_highlight_tertiary  = 0xFFFF017F,  // #FF017F
-    };
-
-    uint32_t theme_setting = theme_current();
-    bool     fancy         = false;
-
-    if (theme_setting == THEME_TERMINAL) {
-        fancy                             = true;
-        palette.color_foreground          = 0xFF39FF7A;  // phosphor green
-        palette.color_background          = 0xFF040A06;
-        palette.color_active_foreground   = 0xFFC8FFD8;
-        palette.color_active_background   = 0xFF0C2A16;
-        palette.color_highlight_primary   = 0xFF39FF7A;
-        palette.color_highlight_secondary = 0xFFFFB000;  // amber
-        palette.color_highlight_tertiary  = 0xFF00E5FF;  // cyan
-    } else if (theme_setting == THEME_NEON) {
-        fancy                             = true;
-        palette.color_foreground          = 0xFF00F0FF;  // cyan
-        palette.color_background          = 0xFF0D0221;  // deep violet
-        palette.color_active_foreground   = 0xFFFFFFFF;
-        palette.color_active_background   = 0xFF2A0B4A;
-        palette.color_highlight_primary   = 0xFFFF2BD6;  // magenta
-        palette.color_highlight_secondary = 0xFF00F0FF;
-        palette.color_highlight_tertiary  = 0xFFFFE600;  // yellow
-    } else if (theme_setting == THEME_AMBER) {
-        fancy                             = true;
-        palette.color_foreground          = 0xFFFFB000;  // amber CRT
-        palette.color_background          = 0xFF0C0700;
-        palette.color_active_foreground   = 0xFFFFE2A8;
-        palette.color_active_background   = 0xFF2E1D00;
-        palette.color_highlight_primary   = 0xFFFFB000;
-        palette.color_highlight_secondary = 0xFFFF6A00;  // orange
-        palette.color_highlight_tertiary  = 0xFFFFF1C2;
-    } else if (theme_setting == THEME_WHITE) {
-        palette.color_foreground          = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_background          = 0xFF000000;  // #000000
-        palette.color_active_foreground   = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_active_background   = 0xFF000000;  // #000000
-        palette.color_highlight_primary   = 0xFF71B7B4;  // #71B7B4
-        palette.color_highlight_secondary = 0xFFCFED58;  // #CFED58
-        palette.color_highlight_tertiary  = 0xFFFE6158;  // #FE6158
-    } else if (theme_setting == THEME_RED) {
-        palette.color_foreground          = 0xFFC62828;  // #C62828
-        palette.color_background          = 0xFFEEEAEE;  // #EEEAEE
-        palette.color_active_foreground   = 0xFFC62828;  // #C62828
-        palette.color_active_background   = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_highlight_primary   = 0xFF01BC99;  // #01BC99
-        palette.color_highlight_secondary = 0xFFFFCF53;  // #FFCF53
-        palette.color_highlight_tertiary  = 0xFFFF017F;  // #FF017F
-    } else if (theme_setting == THEME_BLUE) {
-        palette.color_foreground          = 0xFF283593;  // #283593
-        palette.color_background          = 0xFFEEEAEE;  // #EEEAEE
-        palette.color_active_foreground   = 0xFF283593;  // #283593
-        palette.color_active_background   = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_highlight_primary   = 0xFF01BC99;  // #01BC99
-        palette.color_highlight_secondary = 0xFFFFCF53;  // #FFCF53
-        palette.color_highlight_tertiary  = 0xFFFF017F;  // #FF017F
-    } else if (theme_setting == THEME_PURPLE) {
-        palette.color_foreground          = 0xFF6A1B9A;  // #6A1B9A
-        palette.color_background          = 0xFFEEEAEE;  // #EEEAEE
-        palette.color_active_foreground   = 0xFF6A1B9A;  // #6A1B9A
-        palette.color_active_background   = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_highlight_primary   = 0xFF01BC99;  // #01BC99
-        palette.color_highlight_secondary = 0xFFFFCF53;  // #FFCF53
-        palette.color_highlight_tertiary  = 0xFFFF017F;  // #FF017F
-    } else if (theme_setting == THEME_ORANGE) {
-        palette.color_foreground          = 0xFFEF6C00;  // #EF6C00
-        palette.color_background          = 0xFFEEEAEE;  // #EEEAEE
-        palette.color_active_foreground   = 0xFFEF6C00;  // #EF6C00
-        palette.color_active_background   = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_highlight_primary   = 0xFF01BC99;  // #01BC99
-        palette.color_highlight_secondary = 0xFFFFCF53;  // #FFCF53
-        palette.color_highlight_tertiary  = 0xFFFF017F;  // #FF017F
-    } else if (theme_setting == THEME_GREEN) {
-        palette.color_foreground          = 0xFF2E7D32;  // #2E7D32
-        palette.color_background          = 0xFFEEEAEE;  // #EEEAEE
-        palette.color_active_foreground   = 0xFF2E7D32;  // #2E7D32
-        palette.color_active_background   = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_highlight_primary   = 0xFF01BC99;  // #01BC99
-        palette.color_highlight_secondary = 0xFFFFCF53;  // #FFCF53
-        palette.color_highlight_tertiary  = 0xFFFF017F;  // #FF017F
-    } else if (theme_setting == THEME_YELLOW) {
-        palette.color_foreground          = 0xFFFFEB3B;  // #FFEB3B
-        palette.color_background          = 0xFF000000;  // #000000
-        palette.color_active_foreground   = 0xFFFFEB3B;  // #FFEB3B
-        palette.color_active_background   = 0xFF000000;  // #000000
-        palette.color_highlight_primary   = 0xFF01BC99;  // #01BC99
-        palette.color_highlight_secondary = 0xFFFFCF53;  // #FFCF53
-        palette.color_highlight_tertiary  = 0xFFFF017F;  // #FF017F
-    } else if (theme_setting == THEME_C_BLUE) {
-        palette.color_foreground          = 0xFF081fb8;  // #081fb8
-        palette.color_background          = 0xFFEEEAEE;  // #EEEAEE
-        palette.color_active_foreground   = 0xFF081fb8;  // #081fb8
-        palette.color_active_background   = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_highlight_primary   = 0xFF01BC99;  // #01BC99
-        palette.color_highlight_secondary = 0xFFFFCF53;  // #FFCF53
-        palette.color_highlight_tertiary  = 0xFFFF017F;  // #FF017F
-    } else if (theme_setting == THEME_C_RED) {
-        palette.color_foreground          = 0xFFCD1C33;  // #CD1C33
-        palette.color_background          = 0xFFEEEAEE;  // #EEEAEE
-        palette.color_active_foreground   = 0xFFCD1C33;  // #CD1C33
-        palette.color_active_background   = 0xFFFFFFFF;  // #FFFFFF
-        palette.color_highlight_primary   = 0xFF01BC99;  // #01BC99
-        palette.color_highlight_secondary = 0xFFFFCF53;  // #FFCF53
-        palette.color_highlight_tertiary  = 0xFFFF017F;  // #FF017F
+    gui_palette_t palette;
+    theme_input_t input;
+    theme_get_input(&input);
+    theme_derive(&input, &palette);
+    uint8_t style = theme_get_style();
+    switch (style) {
+        case THEME_STYLE_TERMINAL:
+            palette.color_foreground          = 0xFF39FF7A;  // phosphor green
+            palette.color_background          = 0xFF040A06;
+            palette.color_active_foreground   = 0xFFC8FFD8;
+            palette.color_active_background   = 0xFF0C2A16;
+            palette.color_highlight_primary   = 0xFF39FF7A;
+            palette.color_highlight_secondary = 0xFFFFB000;  // amber
+            palette.color_highlight_tertiary  = 0xFF00E5FF;  // cyan
+            break;
+        case THEME_STYLE_NEON:
+            palette.color_foreground          = 0xFF00F0FF;  // cyan
+            palette.color_background          = 0xFF0D0221;  // deep violet
+            palette.color_active_foreground   = 0xFFFFFFFF;
+            palette.color_active_background   = 0xFF2A0B4A;
+            palette.color_highlight_primary   = 0xFFFF2BD6;  // magenta
+            palette.color_highlight_secondary = 0xFF00F0FF;
+            palette.color_highlight_tertiary  = 0xFFFFE600;  // yellow
+            break;
+        case THEME_STYLE_AMBER:
+            palette.color_foreground          = 0xFFFFB000;  // amber CRT
+            palette.color_background          = 0xFF0C0700;
+            palette.color_active_foreground   = 0xFFFFE2A8;
+            palette.color_active_background   = 0xFF2E1D00;
+            palette.color_highlight_primary   = 0xFFFFB000;
+            palette.color_highlight_secondary = 0xFFFF6A00;  // orange
+            palette.color_highlight_tertiary  = 0xFFFFF1C2;
+            break;
+        default:
+            break;
     }
 
 #if defined(CONFIG_BSP_TARGET_KAMI)
@@ -148,6 +106,18 @@ void theme_initialize(void) {
     palette.color_highlight_primary   = 2;
     palette.color_highlight_secondary = 2;
     palette.color_highlight_tertiary  = 2;
+#endif
+
+#if defined(CONFIG_BSP_TARGET_CDC_BADGE)
+    // Override for the black/white e-paper display (1 bit grey frame buffer): black on white,
+    // the active item inverted
+    palette.color_foreground          = 0xFF000000;
+    palette.color_background          = 0xFFFFFFFF;
+    palette.color_active_foreground   = 0xFFFFFFFF;
+    palette.color_active_background   = 0xFF000000;
+    palette.color_highlight_primary   = 0xFFFFFFFF;
+    palette.color_highlight_secondary = 0xFFFFFFFF;
+    palette.color_highlight_tertiary  = 0xFF000000;
 #endif
 
     memcpy((void*)&theme.palette, &palette, sizeof(gui_palette_t));
@@ -195,12 +165,12 @@ void theme_initialize(void) {
     theme.chat.text_font                 = &rajdhani;
     theme.chat.list_entry_height         = 64;
 
-    theme.show_clock = true;
-    theme.fancy      = fancy;
+    theme.show_clock  = true;
+    theme.fancy       = style != THEME_STYLE_NONE;
 #if defined(CONFIG_BSP_TARGET_WHY2025)
     theme.prompt_host = "why2025";
 #else
-    theme.prompt_host = "tanmatsu";
+    theme.prompt_host = "badge";
 #endif
 
 #if defined(CONFIG_BSP_TARGET_MCH2022)
@@ -233,6 +203,39 @@ void theme_initialize(void) {
 #endif
 
 #if defined(CONFIG_BSP_TARGET_KAMI)
+    // The launcher font at its own size (16 px): no scaling, and it fits the 16 px header and footer
+    theme.footer.height             = 16;
+    theme.footer.vertical_margin    = 0;
+    theme.footer.horizontal_margin  = 0;
+    theme.footer.text_height        = 16;
+    theme.footer.vertical_padding   = 0;
+    theme.footer.horizontal_padding = 0;
+    theme.footer.text_font          = &chakrapetchmedium;
+
+    theme.header.height             = 16;
+    theme.header.vertical_margin    = 0;
+    theme.header.horizontal_margin  = 0;
+    theme.header.text_height        = 16;
+    theme.header.vertical_padding   = 0;
+    theme.header.horizontal_padding = 0;
+    theme.header.text_font          = &chakrapetchmedium;
+
+    theme.menu.height                = 128 - 16 - 16;
+    theme.menu.vertical_margin       = 0;
+    theme.menu.horizontal_margin     = 0;
+    theme.menu.text_height           = 16;
+    theme.menu.vertical_padding      = 0;
+    theme.menu.horizontal_padding    = 0;
+    theme.menu.text_font             = &chakrapetchmedium;
+    theme.menu.list_entry_height     = 32;
+    theme.menu.grid_horizontal_count = 4;
+    theme.menu.grid_vertical_count   = 2;
+
+    theme.show_clock = false;
+#endif
+
+#if defined(CONFIG_BSP_TARGET_CDC_BADGE)
+    // 296 x 128 landscape e-paper display
     theme.footer.height             = 16;
     theme.footer.vertical_margin    = 0;
     theme.footer.horizontal_margin  = 0;
@@ -256,9 +259,18 @@ void theme_initialize(void) {
     theme.menu.vertical_padding      = 0;
     theme.menu.horizontal_padding    = 0;
     theme.menu.text_font             = pax_font_saira_regular;
-    theme.menu.list_entry_height     = 32;
+    theme.menu.list_entry_height     = 24;
     theme.menu.grid_horizontal_count = 4;
     theme.menu.grid_vertical_count   = 2;
+
+    theme.progressbar.height = 16;
+
+    theme.chat.height            = 128 - 16 - 16;
+    theme.chat.vertical_margin   = 0;
+    theme.chat.horizontal_margin = 0;
+    theme.chat.text_height       = 14;
+    theme.chat.text_font         = pax_font_saira_regular;
+    theme.chat.list_entry_height = 32;
 
     theme.show_clock = false;
 #endif
@@ -267,30 +279,83 @@ void theme_initialize(void) {
     theme.footer.height             = 32;
     theme.footer.vertical_margin    = 0;
     theme.footer.horizontal_margin  = 0;
-    theme.footer.text_height        = 18;
+    theme.footer.text_height        = 16;
     theme.footer.vertical_padding   = 0;
     theme.footer.horizontal_padding = 0;
-    theme.footer.text_font          = pax_font_saira_regular;
+    theme.footer.text_font          = &chakrapetchmedium;
 
     theme.header.height             = 32;
     theme.header.vertical_margin    = 0;
     theme.header.horizontal_margin  = 0;
-    theme.header.text_height        = 18;
+    theme.header.text_height        = 16;
     theme.header.vertical_padding   = 0;
     theme.header.horizontal_padding = 0;
-    theme.header.text_font          = pax_font_saira_regular;
+    theme.header.text_font          = &chakrapetchmedium;
 
     theme.menu.height                = 240 - 32 - 16;
     theme.menu.vertical_margin       = 0;
     theme.menu.horizontal_margin     = 0;
-    theme.menu.text_height           = 16;
+    theme.menu.text_height           = 16;  // Chakra Petch Medium's own size
     theme.menu.vertical_padding      = 3;
     theme.menu.horizontal_padding    = 3;
-    theme.menu.text_font             = pax_font_saira_regular;
+    theme.menu.text_font             = &chakrapetchmedium;
     theme.menu.list_entry_height     = 32;
     theme.menu.grid_horizontal_count = 3;
     theme.menu.grid_vertical_count   = 1;
 #endif
+
+    theme.background_pattern = display_is_epaper() ? GUI_BACKGROUND_PLAIN : theme_get_background();
+    if (theme.fancy) {
+        theme.background_pattern = GUI_BACKGROUND_GRID;
+    }
+}
+
+static uint8_t theme_get_automatic_background(void) {
+#if defined(CONFIG_BSP_TARGET_TANMATSU)
+    device_identity_t identity = {0};
+    if (read_device_identity(&identity) == ESP_OK) {
+        return theme_default_background_from_identity(identity.color);
+    }
+    return GUI_BACKGROUND_PLAIN;
+#elif defined(CONFIG_BSP_TARGET_HACKADAY2025) || defined(CONFIG_BSP_TARGET_MCH2022)
+    return GUI_BACKGROUND_HEXAGONS;
+#else
+    return GUI_BACKGROUND_PLAIN;
+#endif
+}
+
+uint8_t theme_get_background(void) {
+    uint8_t automatic = theme_get_automatic_background();
+    uint8_t pattern   = automatic;
+    nvs_settings_get_u8("theme.pattern", automatic, &pattern);
+    return pattern < GUI_BACKGROUND_COUNT ? pattern : automatic;
+}
+
+void theme_set_background(uint8_t pattern) {
+    nvs_settings_set_u8("theme.pattern", pattern);
+}
+
+uint8_t theme_get_style(void) {
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    uint8_t style = THEME_STYLE_TERMINAL;  // The WHY2025 badge's look by default
+    nvs_settings_get_u8("theme.style", THEME_STYLE_TERMINAL, &style);
+    return style < THEME_STYLE_COUNT ? style : THEME_STYLE_NONE;
+#else
+    return THEME_STYLE_NONE;
+#endif
+}
+
+void theme_set_style(uint8_t style) {
+    nvs_settings_set_u8("theme.style", style);
+}
+
+char const* theme_style_name(uint8_t style) {
+    switch (style) {
+        case THEME_STYLE_TERMINAL: return "Terminal";
+        case THEME_STYLE_NEON: return "Neon";
+        case THEME_STYLE_AMBER: return "Amber CRT";
+        default: return "None";
+    }
 }
 
 gui_theme_t* get_theme(void) {

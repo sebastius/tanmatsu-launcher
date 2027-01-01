@@ -4,18 +4,20 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "nvs_settings.h"
 #include "pax_codecs.h"
 #include "pax_gfx.h"
 #include "sdkconfig.h"
 
 static char const TAG[] = "icons";
 
-#if defined(CONFIG_BSP_TARGET_KAMI)
+#if defined(CONFIG_BSP_TARGET_KAMI) || defined(CONFIG_BSP_TARGET_CDC_BADGE)
 #define ICON_WIDTH        16
 #define ICON_HEIGHT       16
-#define ICON_BUFFER_SIZE  (ICON_WIDTH * ICON_HEIGHT * 4)  // 4 bytes per pixel (ARGB8888)
-#define ICON_COLOR_FORMAT PAX_BUF_32_8888ARGB
+#define ICON_BUFFER_SIZE  (ICON_WIDTH * ICON_HEIGHT / 4)  // 2 bits per pixel
+// The icons use the display's palette (white, black, red), so they are drawn as-is: PAX doesn't map other colors onto
+// a palette when it draws them. The PNG decoder maps the colors onto it, with index 0 (white) as the background.
+#define ICON_COLOR_FORMAT PAX_BUF_2_PAL
+static pax_col_t const icon_palette[] = {0xffffffff, 0xff000000, 0xffff0000};
 #else
 #define ICON_WIDTH        32
 #define ICON_HEIGHT       32
@@ -26,8 +28,28 @@ static char const TAG[] = "icons";
 #define ICON_BASE_PATH "/int/icons"
 #define ICON_EXT       ".png"
 
+#if defined(CONFIG_BSP_TARGET_CDC_BADGE)
+// The keypad has no function keys: the BSP sends F1 to F6 for the digit keys without an arrow
+// function. The key icons show the label of the CDC key instead, drawn by generate_key_icon().
+#define GENERATED_KEY_ICONS
+static char const* const key_icon_labels[] = {
+    [ICON_ESC] = "NO", [ICON_F1] = "1", [ICON_F2] = "3", [ICON_F3] = "5",
+    [ICON_F4] = "7",   [ICON_F5] = "9", [ICON_F6] = "0",
+};
+#endif
+
 static const char* icon_paths[] = {
     // Keyboard keys (these are custom icons)
+#if defined(GENERATED_KEY_ICONS)
+    // Absolute paths keep them out of the icon download, the files are never opened
+    [ICON_ESC] = "/generated/esc",
+    [ICON_F1]  = "/generated/f1",
+    [ICON_F2]  = "/generated/f2",
+    [ICON_F3]  = "/generated/f3",
+    [ICON_F4]  = "/generated/f4",
+    [ICON_F5]  = "/generated/f5",
+    [ICON_F6]  = "/generated/f6",
+#else
     [ICON_ESC] = "esc",
 #if defined(CONFIG_BSP_TARGET_HACKADAY2025)
     [ICON_F1] = "f1_h25",
@@ -43,7 +65,8 @@ static const char* icon_paths[] = {
     [ICON_F4] = "f4",
     [ICON_F5] = "f5",
     [ICON_F6] = "f6",
-#endif
+#endif  // CONFIG_BSP_TARGET_HACKADAY2025
+#endif  // GENERATED_KEY_ICONS
 
     // Battery
     [ICON_BATTERY_0]       = "battery_android_0",
@@ -144,9 +167,37 @@ const char* get_icon_name(icon_t icon) {
     return icon_path;
 }
 
+#if defined(GENERATED_KEY_ICONS)
+// Draws a key cap: the key label in white on a black rounded rectangle
+static void generate_key_icon(icon_t icon) {
+    void* buffer = heap_caps_calloc(1, ICON_BUFFER_SIZE, MALLOC_CAP_SPIRAM);
+    if (buffer == NULL) {
+        ESP_LOGE(TAG, "Failed to allocate memory for key icon %u", icon);
+        icons_missing = true;
+        return;
+    }
+    pax_buf_init(&icons[icon], buffer, ICON_WIDTH, ICON_HEIGHT, ICON_COLOR_FORMAT);
+    pax_background(&icons[icon], 0x00000000);
+    pax_draw_round_rect(&icons[icon], 0xFF000000, 0, 1, ICON_WIDTH, ICON_HEIGHT - 2, 3);
+    char const* label     = key_icon_labels[icon];
+    float       font_size = 9;
+    pax_vec2f   size      = pax_text_size(pax_font_sky_mono, font_size, label);
+    pax_draw_text(&icons[icon], 0xFFFFFFFF, pax_font_sky_mono, font_size, (ICON_WIDTH - size.x) / 2,
+                  (ICON_HEIGHT - size.y) / 2, label);
+}
+#endif
+
+// The color the icon files are drawn in: icons for this foreground color are used as they are
+#define ICON_NATIVE_COLOR 0xFF340132
+
 void load_icons(pax_col_t recolor_foreground) {
-    // recolor_foreground 0: the icons as drawn (dark on light)
     for (int i = 0; i < ICON_LAST; i++) {
+#if defined(GENERATED_KEY_ICONS)
+        if (i <= ICON_F6) {
+            generate_key_icon(i);
+            continue;
+        }
+#endif
         char path[512] = {0};
         get_icon_path(i, path, sizeof(path));
         FILE* fd = fopen(path, "rb");
@@ -163,6 +214,9 @@ void load_icons(pax_col_t recolor_foreground) {
             continue;
         }
         pax_buf_init(&icons[i], buffer, ICON_WIDTH, ICON_HEIGHT, ICON_COLOR_FORMAT);
+#if defined(CONFIG_BSP_TARGET_KAMI)
+        pax_buf_set_palette_rom(&icons[i], icon_palette, sizeof(icon_palette) / sizeof(icon_palette[0]));
+#endif
         if (!pax_insert_png_fd(&icons[i], fd, 0, 0, 0)) {
             pax_buf_destroy(&icons[i]);
             free(buffer);
@@ -172,7 +226,8 @@ void load_icons(pax_col_t recolor_foreground) {
         }
         fclose(fd);
 
-        if (recolor_foreground != 0) {
+        // Palette icons (kami) already use the display's colors.
+        if (recolor_foreground != ICON_NATIVE_COLOR && icons[i].palette == NULL) {
             if (i < ICON_F1 || i >= ICON_BATTERY_0) {
                 for (size_t y = 0; y < ICON_HEIGHT; y++) {
                     for (size_t x = 0; x < ICON_WIDTH; x++) {

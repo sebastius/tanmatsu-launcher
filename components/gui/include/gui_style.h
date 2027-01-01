@@ -73,7 +73,13 @@ typedef struct {
     // Decorated look: background grid, panels with corner brackets, a shell prompt in the header
     bool                    fancy;
     const char*             prompt_host;  // "why2025" in "root@why2025:~/apps$"
+    uint8_t                 background_pattern;  // GUI_BACKGROUND_*
 } gui_theme_t;
+
+#define GUI_BACKGROUND_PLAIN    0
+#define GUI_BACKGROUND_HEXAGONS 1
+#define GUI_BACKGROUND_COUNT    2  // The patterns the user can choose
+#define GUI_BACKGROUND_GRID     2  // The decorated styles' grid (gui_theme_t.fancy)
 
 // Mix of two colours: part 0 is a, 255 is b
 static inline pax_col_t gui_mix(pax_col_t a, pax_col_t b, int part) {

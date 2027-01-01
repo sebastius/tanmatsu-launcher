@@ -1,4 +1,5 @@
 #include "gui_screen.h"
+#include "gui_background.h"
 #include "gui_element_footer.h"
 #include "gui_element_header.h"
 #include "pax_gfx.h"
@@ -9,28 +10,20 @@ void gui_screen_draw(pax_buf_t* buffer, gui_theme_t* theme, bool background, boo
                      gui_element_icontext_t* footer_left, size_t footer_left_count,
                      gui_element_icontext_t* footer_right, size_t footer_right_count) {
     if (background) {
-        pax_background(buffer, theme->palette.color_background);
-        if (theme->fancy) {
-            // a faint grid, a bit brighter every fourth line
-            int       w = pax_buf_get_width(buffer), h = pax_buf_get_height(buffer);
-            pax_col_t c = gui_mix(theme->palette.color_background, theme->palette.color_foreground, 14);
-            pax_col_t m = gui_mix(theme->palette.color_background, theme->palette.color_foreground, 30);
-            for (int i = 0, x = 20; x < w; x += 40, i++) pax_simple_rect(buffer, i % 4 ? c : m, x, 0, 1, h);
-            for (int i = 0, y = 20; y < h; y += 40, i++) pax_simple_rect(buffer, i % 4 ? c : m, 0, y, w, 1);
-        }
+        gui_background_fill(buffer, theme, 0, 0, pax_buf_get_width(buffer), pax_buf_get_height(buffer));
     }
     if (header) {
         if (!background) {
-            pax_simple_rect(buffer, theme->palette.color_background, 0, 0, pax_buf_get_width(buffer),
-                            theme->header.height + (theme->header.vertical_margin * 2));
+            gui_background_fill(buffer, theme, 0, 0, pax_buf_get_width(buffer),
+                                theme->header.height + (theme->header.vertical_margin * 2));
         }
         gui_header_draw(buffer, theme, header_left, header_left_count, header_right, header_right_count);
     }
     if (footer) {
         if (!background) {
-            pax_simple_rect(buffer, theme->palette.color_background, 0,
-                            pax_buf_get_height(buffer) - theme->footer.height - (theme->footer.vertical_margin * 2),
-                            pax_buf_get_width(buffer), theme->footer.height + (theme->footer.vertical_margin * 2));
+            gui_background_fill(buffer, theme, 0,
+                                pax_buf_get_height(buffer) - theme->footer.height - (theme->footer.vertical_margin * 2),
+                                pax_buf_get_width(buffer), theme->footer.height + (theme->footer.vertical_margin * 2));
         }
         gui_footer_draw(buffer, theme, footer_left, footer_left_count, footer_right, footer_right_count);
     }

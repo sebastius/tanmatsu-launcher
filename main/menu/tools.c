@@ -11,12 +11,11 @@
 #include "icons.h"
 #include "menu/menu_helpers.h"
 #include "menu/message_dialog.h"
-#include "menu_filebrowser.h"
 #include "menu_hardware_test.h"
 #include "menu_radio_apps.h"
 #include "pax_types.h"
 #include "radio_ota.h"
-#include "radio_update.h"
+#include "sdkconfig.h"
 
 static const char* TAG = "tools";
 
@@ -25,22 +24,12 @@ typedef enum {
     ACTION_FIRMWARE_UPDATE_STABLE,
     ACTION_FIRMWARE_UPDATE_STAGING,
     ACTION_FIRMWARE_UPDATE_EXPERIMENTAL,
-    ACTION_RADIO_UPDATE,
     ACTION_RADIO_OTA,
     ACTION_HARDWARE_TEST,
     ACTION_DOWNLOAD_ICONS,
     ACTION_FORMAT_SD_CARD,
     ACTION_RADIO_APPS,
 } menu_home_action_t;
-
-static void radio_update_v2(void) {
-    char filename[260] = "";
-    bool result =
-        menu_filebrowser("/sd", (const char*[]){"trf"}, 1, filename, sizeof(filename), "Select radio firmware");
-    if (result) {
-        radio_install(filename);
-    }
-}
 
 static esp_err_t format_sd_card(void) {
     bsp_storage_status_t status = bsp_storage_get_status(BSP_STORAGE_TYPE_SDCARD);
@@ -90,9 +79,6 @@ static bool on_action(void* action_arg, void* user_ctx) {
         case ACTION_FIRMWARE_UPDATE_EXPERIMENTAL:
             ota_update_experimental();
             break;
-        case ACTION_RADIO_UPDATE:
-            radio_update_v2();
-            break;
         case ACTION_RADIO_OTA:
             radio_ota_update();
             break;
@@ -127,7 +113,7 @@ void menu_tools(void) {
 #endif
     menu_insert_item_icon(&menu, "Hardware tests", NULL, (void*)ACTION_HARDWARE_TEST, -1, get_icon(ICON_BUG_REPORT));
     menu_insert_item_icon(&menu, "Format SD card", NULL, (void*)ACTION_FORMAT_SD_CARD, -1, get_icon(ICON_SD_CARD));
-#if !defined(CONFIG_BSP_TARGET_WHY2025)  // the WHY2025 badge's C6 runs ESP-Hosted, not the Tanmatsu radio firmware
+#if defined(CONFIG_BSP_TARGET_TANMATSU)  // the WHY2025 badge's C6 runs ESP-Hosted, not the Tanmatsu radio firmware
     menu_insert_item_icon(&menu, "Radio apps", NULL, (void*)ACTION_RADIO_APPS, -1, get_icon(ICON_USB));
 #endif
     /*

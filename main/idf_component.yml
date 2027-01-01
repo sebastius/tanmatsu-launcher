@@ -4,8 +4,8 @@ dependencies:
   badgeteam/badge-bsp:
     version: "*"
     override_path: "../../components/badge-bsp"
-  robotman2412/pax-gfx: "=2.2.2"
-  robotman2412/pax-codecs: "=1.0.1"
+  robotman2412/pax-gfx: "=2.2.3"
+  robotman2412/pax-codecs: "=1.0.2"
   badgeteam/appfs:
     version: "=2.1.0"
     # with a WHY2025 fix in the bootloader (boot select fd repair), see components/appfs/bootloader_main
@@ -16,7 +16,7 @@ dependencies:
   badgeteam/badgelink: "=0.2.3"
   nicolaielectronics/tanmatsu-lora: "=0.6.0"
   nicolaielectronics/tanmatsu-addon: "=0.1.0"
-  nicolaielectronics/tanmatsu-settings: "=1.2.0"
+  nicolaielectronics/tanmatsu-settings: "=1.4.0"
   nicolaielectronics/scd4x: "=0.0.1"
   nicolaielectronics/rvswd:
     version: "=0.3.0"
