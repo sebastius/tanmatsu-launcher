@@ -79,7 +79,11 @@ cd = ImageDraw.Draw(comp)
 rng = np.random.default_rng(2025)
 
 
+LINES = []
+
+
 def line(pts, w=LW):
+    LINES.append(([(float(x), float(y)) for x, y in pts], w))
     cd.line([to_px(x, y) for x, y in pts], fill=255, width=max(1, int(round(w * K))), joint="curve")
 
 
@@ -191,7 +195,9 @@ for x in bottom[1:]:
 for y in right[1:]:
     v = (C[1] - y) / (C[1] - T[1])
     path = coons(1 - ts, np.full_like(ts, v))
-    d0 = direction(xr, y, (1, 0))
+    d0 = np.array(direction(xr, y, (1, 0)))
+    if d0[0] > -0.5:  # not heading into the patch: a crossing line picked up, not this one
+        d0 = path[3] - path[0]
     line(blend_start(path, np.array([CLIP[2], y]), d0))
 # the outline itself, doubled like the originals
 tt = np.linspace(0, 1, 300)
@@ -261,3 +267,12 @@ screen.save("frontbg4x.png")
 out = screen.resize((OUT, OUT), Image.BOX)
 out.save("frontbg.png")
 print("F", F, "T", T, "dF", dF, "dT", dT, "bottom", len(bottom), "right", len(right))
+
+# ---- For the screen behind the window: everything inside the clip, in board mm ----
+import pickle
+ring_lines = []
+for cx, cy, r in RINGS:
+    t = np.linspace(0, 2 * np.pi, 2000)
+    ring_lines.append(list(zip(cx + r * np.cos(t), cy + r * np.sin(t))))
+pickle.dump({"art": art, "moon": moon_part & inside_clip, "K": K, "origin": (29, 26), "clip": CLIP, "moon_circle": MOON,
+             "head_lines": [l for l, w in LINES], "ring_lines": ring_lines}, open("window.pkl", "wb"))

@@ -72,12 +72,16 @@ static int16_t front_i16(uint8_t const* p) {
     return (int16_t)(p[0] | (p[1] << 8));
 }
 
-// The badge's front panel art (why_front_art.h): the moon filled with the even-odd rule, the rings and the head as lines.
-// Laid out for 720 x 720, scaled to the screen's height and centred.
+// The display's active area: 71.93 mm square (720 pixels of 0.0999 mm), exactly the front panel's cut-out
+#define WHY_FRONT_ACTIVE_MM 71.93f
+
+// What the front panel would show behind the display (why_front_art.h), so its moon, rings and head run on across the
+// screen: the moon filled with the even-odd rule, the rest as lines. Positions are millimetres from the display's
+// centre, mapped onto the active area.
 static void draw_front(pax_buf_t* buffer, gui_theme_t const* theme) {
     float     w = pax_buf_get_width(buffer), h = pax_buf_get_height(buffer);
-    float     k  = fminf(w, h) / WHY_FRONT_SIZE / WHY_FRONT_UNITS;
-    float     ox = (w - WHY_FRONT_SIZE * WHY_FRONT_UNITS * k) / 2, oy = (h - WHY_FRONT_SIZE * WHY_FRONT_UNITS * k) / 2;
+    float     k  = fminf(w, h) / WHY_FRONT_ACTIVE_MM / WHY_FRONT_UNITS_PER_MM;  // Pixels per unit
+    float     ox = w / 2, oy = h / 2;
     pax_col_t bg   = theme->palette.color_background;
     pax_col_t fill = pax_col_lerp(45, bg, theme->palette.color_foreground);
     pax_col_t line = pax_col_lerp(70, bg, theme->palette.color_foreground);
