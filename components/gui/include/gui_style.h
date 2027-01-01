@@ -80,7 +80,7 @@ typedef struct {
 #define GUI_BACKGROUND_HEXAGONS  1
 #define GUI_BACKGROUND_CYBERDECK 2
 #define GUI_BACKGROUND_GRID      3  // WHY2025: a faint grid (the decorated styles' old background)
-#define GUI_BACKGROUND_CIRCLES   4  // WHY2025: a ring and a curved globe grid, after the badge's front panel
+#define GUI_BACKGROUND_CIRCLES   4  // WHY2025: the moon and the wireframe head of the badge's front panel
 #define GUI_BACKGROUND_COUNT     5
 
 // Mix of two colours: part 0 is a, 255 is b

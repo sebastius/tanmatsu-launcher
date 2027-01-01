@@ -289,7 +289,7 @@ static void pick_color(pick_t pick) {
 // ---- Background list -----------------------------------------------------------------------------------------------
 
 static char const* const background_names[GUI_BACKGROUND_COUNT] = {"Plain", "Hexagons", "Cyberdeck", "Grid",
-                                                                   "Circles"};
+                                                                   "Front panel"};
 
 static void on_background(pgui_elem_t* list) {
     pgui_elem_t* item = pgui_child_get(list, pgui_get_selection(list));

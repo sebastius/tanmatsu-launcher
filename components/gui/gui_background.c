@@ -1,6 +1,8 @@
 #include "gui_background.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
+#include "sdkconfig.h"
 #include "esp_random.h"
 #include "pax_matrix.h"
 #include "pax_orientation.h"
@@ -63,45 +65,84 @@ static void draw_grid(pax_buf_t* buffer, gui_theme_t const* theme) {
     for (int i = 0, y = 20; y < h; y += 40, i++) pax_simple_rect(buffer, i % 4 ? c : m, 0, y, w, 1);
 }
 
-// After the WHY2025 badge's front panel: a wide ring that leaves the screen at the top left, and the curved grid of a
-// globe rising from the bottom right, with a few small blocks. Laid out for 720 x 720 and scaled.
-static void draw_circles(pax_buf_t* buffer, gui_theme_t const* theme) {
-    float     w = pax_buf_get_width(buffer), h = pax_buf_get_height(buffer), k = fminf(w, h) / 720.0f;
-    pax_col_t bg     = theme->palette.color_background;
-    pax_col_t faint  = pax_col_lerp(34, bg, theme->palette.color_foreground);
-    pax_col_t line   = pax_col_lerp(55, bg, theme->palette.color_foreground);
-    pax_col_t accent = pax_col_lerp(120, bg, theme->palette.color_highlight_primary);
-    pax_col_t soft   = pax_col_lerp(70, bg, theme->palette.color_highlight_primary);
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+#include "why_front_art.h"
 
-    // The ring, with a thin one outside it
-    float rx = -0.10f * w, ry = 0.16f * h, rr = 330 * k;
-    pax_draw_hollow_circle(buffer, accent, rx, ry, rr, rr - 7 * k);
-    pax_draw_hollow_circle(buffer, soft, rx, ry, rr + 16 * k, rr + 14 * k);
-    pax_draw_hollow_circle(buffer, faint, rx, ry, rr - 24 * k, rr - 25 * k);
+static int16_t front_i16(uint8_t const* p) {
+    return (int16_t)(p[0] | (p[1] << 8));
+}
 
-    // The globe: circles around a centre beyond the bottom right corner, closer together towards the outside as on a
-    // sphere seen from the side, and lines from the centre outwards
-    float gx = w + 250 * k, gy = h + 170 * k;
-    float inner = 330 * k, outer = 700 * k;
-    for (int i = 0; i <= 9; i++) {
-        float t = i / 9.0f;
-        float r = inner + (outer - inner) * sinf(t * (float)M_PI / 2);
-        pax_draw_hollow_circle(buffer, i == 9 ? line : faint, gx, gy, r, r - (i == 9 ? 2.5f : 1.2f) * k);
+// The badge's front panel art (why_front_art.h): the moon filled with the even-odd rule, the rings and the head as lines.
+// Laid out for 720 x 720, scaled to the screen's height and centred.
+static void draw_front(pax_buf_t* buffer, gui_theme_t const* theme) {
+    float     w = pax_buf_get_width(buffer), h = pax_buf_get_height(buffer);
+    float     k  = fminf(w, h) / WHY_FRONT_SIZE / WHY_FRONT_UNITS;
+    float     ox = (w - WHY_FRONT_SIZE * WHY_FRONT_UNITS * k) / 2, oy = (h - WHY_FRONT_SIZE * WHY_FRONT_UNITS * k) / 2;
+    pax_col_t bg   = theme->palette.color_background;
+    pax_col_t fill = pax_col_lerp(45, bg, theme->palette.color_foreground);
+    pax_col_t line = pax_col_lerp(70, bg, theme->palette.color_foreground);
+
+    // Fill: collect the edges, then for each row the spans between pairs of crossings
+    enum { MAX_EDGES = 4096, MAX_X = 96 };
+    int16_t (*edges)[4] = malloc(sizeof(int16_t[MAX_EDGES][4]));  // 32 kB: from the heap, not internal RAM
+    int     n_edges     = 0;
+    if (edges == NULL) return;
+    int16_t        ymin = INT16_MAX, ymax = INT16_MIN;
+    for (size_t at = 0; at + 6 <= sizeof(why_front_fill);) {
+        uint16_t count = why_front_fill[at] | (why_front_fill[at + 1] << 8);
+        int16_t  x = front_i16(&why_front_fill[at + 2]), y = front_i16(&why_front_fill[at + 4]);
+        at += 6;
+        for (uint16_t i = 1; i < count && at + 2 <= sizeof(why_front_fill); i++, at += 2) {
+            int16_t nx = x + (int8_t)why_front_fill[at], ny = y + (int8_t)why_front_fill[at + 1];
+            if (ny != y && n_edges < MAX_EDGES) {
+                int16_t* e = edges[n_edges++];
+                e[0] = x, e[1] = y, e[2] = nx, e[3] = ny;
+                if (y < ymin) ymin = y;
+                if (y > ymax) ymax = y;
+                if (ny < ymin) ymin = ny;
+                if (ny > ymax) ymax = ny;
+            }
+            x = nx, y = ny;
+        }
     }
-    for (int i = 0; i <= 12; i++) {
-        float a  = (float)M_PI * (1.02f + 0.46f * i / 12.0f);  // Pointing left and up, into the screen
-        float ca = cosf(a), sa = sinf(a);
-        pax_draw_line(buffer, faint, gx + inner * ca, gy + inner * sa, gx + outer * ca, gy + outer * sa);
+    int row0 = (int)floorf(oy + ymin * k), row1 = (int)ceilf(oy + ymax * k);
+    for (int row = row0 < 0 ? 0 : row0; row <= row1 && row < h; row++) {
+        float sy = (row + 0.5f - oy) / k;  // The row's centre in art units
+        float xs[MAX_X];
+        int   n = 0;
+        for (int i = 0; i < n_edges && n < MAX_X; i++) {
+            int16_t const* e  = edges[i];
+            float          y0 = e[1], y1 = e[3];
+            if ((sy >= y0) != (sy >= y1)) {
+                xs[n++] = e[0] + (sy - y0) * (e[2] - e[0]) / (y1 - y0);
+            }
+        }
+        for (int a = 1; a < n; a++) {  // Insertion sort: there are only a few
+            float v = xs[a];
+            int   b = a - 1;
+            while (b >= 0 && xs[b] > v) xs[b + 1] = xs[b], b--;
+            xs[b + 1] = v;
+        }
+        for (int a = 0; a + 1 < n; a += 2) {
+            float x0 = ox + xs[a] * k, x1 = ox + xs[a + 1] * k;
+            if (x1 - x0 >= 0.5f) pax_simple_rect(buffer, fill, x0, row, x1 - x0, 1);
+        }
     }
 
-    // Small blocks, as the pads on the panel
-    static float const blocks[][3] = {{0.06f, 0.42f, 10}, {0.035f, 0.44f, 5}, {0.30f, 0.80f, 14}, {0.28f, 0.79f, 6},
-                                      {0.66f, 0.96f, 22}, {0.69f, 0.93f, 8}, {0.92f, 0.20f, 9},  {0.52f, 0.03f, 12}};
-    for (size_t i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++) {
-        float s = blocks[i][2] * k;
-        pax_simple_rect(buffer, i % 2 ? soft : accent, blocks[i][0] * w, blocks[i][1] * h, s, s * 0.75f);
+    free(edges);
+
+    for (size_t at = 0; at + 6 <= sizeof(why_front_lines);) {
+        uint16_t count = why_front_lines[at] | (why_front_lines[at + 1] << 8);
+        int16_t  x = front_i16(&why_front_lines[at + 2]), y = front_i16(&why_front_lines[at + 4]);
+        at += 6;
+        for (uint16_t i = 1; i < count && at + 2 <= sizeof(why_front_lines); i++, at += 2) {
+            int16_t nx = x + (int8_t)why_front_lines[at], ny = y + (int8_t)why_front_lines[at + 1];
+            pax_draw_line(buffer, line, ox + x * k, oy + y * k, ox + nx * k, oy + ny * k);
+            x = nx, y = ny;
+        }
     }
 }
+#endif
 
 // After the cyberdeck front: a frame with 45 degree corners and an inner line that steps in like the one around its
 // display, tabs on the edges, hazard stripes, vent slots and groups of three lines. Laid out for 800 x 480 and scaled.
@@ -206,8 +247,10 @@ static bool cache_prepare(pax_buf_t* screen, gui_theme_t const* theme) {
         draw_grid(&cache, theme);
     } else if (key.pattern == GUI_BACKGROUND_CYBERDECK) {
         draw_cyberdeck(&cache, theme);
+#if defined(CONFIG_BSP_TARGET_WHY2025)
     } else if (key.pattern == GUI_BACKGROUND_CIRCLES) {
-        draw_circles(&cache, theme);
+        draw_front(&cache, theme);
+#endif
     } else {
         draw_hexagons(&cache, theme);
     }
