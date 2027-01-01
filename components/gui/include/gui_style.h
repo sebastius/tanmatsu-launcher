@@ -79,8 +79,9 @@ typedef struct {
 #define GUI_BACKGROUND_PLAIN     0
 #define GUI_BACKGROUND_HEXAGONS  1
 #define GUI_BACKGROUND_CYBERDECK 2
-#define GUI_BACKGROUND_COUNT     3  // The patterns the user can choose
-#define GUI_BACKGROUND_GRID      3  // The decorated styles' grid (gui_theme_t.fancy)
+#define GUI_BACKGROUND_GRID      3  // WHY2025: a faint grid (the decorated styles' old background)
+#define GUI_BACKGROUND_CIRCLES   4  // WHY2025: a ring and a curved globe grid, after the badge's front panel
+#define GUI_BACKGROUND_COUNT     5
 
 // Mix of two colours: part 0 is a, 255 is b
 static inline pax_col_t gui_mix(pax_col_t a, pax_col_t b, int part) {

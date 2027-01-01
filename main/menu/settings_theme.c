@@ -288,7 +288,8 @@ static void pick_color(pick_t pick) {
 
 // ---- Background list -----------------------------------------------------------------------------------------------
 
-static char const* const background_names[GUI_BACKGROUND_COUNT] = {"Plain", "Hexagons", "Cyberdeck"};
+static char const* const background_names[GUI_BACKGROUND_COUNT] = {"Plain", "Hexagons", "Cyberdeck", "Grid",
+                                                                   "Circles"};
 
 static void on_background(pgui_elem_t* list) {
     pgui_elem_t* item = pgui_child_get(list, pgui_get_selection(list));
@@ -305,7 +306,7 @@ static void pick_background(void) {
         return;
     }
     uint8_t current = theme_get_background();
-    for (uintptr_t i = 0; i < GUI_BACKGROUND_COUNT; i++) {
+    for (uintptr_t i = 0; i < THEME_BACKGROUND_CHOICES; i++) {
         pgui_elem_t* item = gui_list_item_new(background_names[i], NULL);
         if (item != NULL) {
             pgui_set_userdata(item, (void*)i);

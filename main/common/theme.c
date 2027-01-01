@@ -305,9 +305,6 @@ void theme_initialize(void) {
 #endif
 
     theme.background_pattern = display_is_epaper() ? GUI_BACKGROUND_PLAIN : theme_get_background();
-    if (theme.fancy) {
-        theme.background_pattern = GUI_BACKGROUND_GRID;
-    }
 }
 
 static uint8_t theme_get_automatic_background(void) {
@@ -319,6 +316,8 @@ static uint8_t theme_get_automatic_background(void) {
     return GUI_BACKGROUND_PLAIN;
 #elif defined(CONFIG_BSP_TARGET_HACKADAY2025) || defined(CONFIG_BSP_TARGET_MCH2022)
     return GUI_BACKGROUND_HEXAGONS;
+#elif defined(CONFIG_BSP_TARGET_WHY2025)
+    return GUI_BACKGROUND_CIRCLES;
 #else
     return GUI_BACKGROUND_PLAIN;
 #endif
@@ -328,7 +327,7 @@ uint8_t theme_get_background(void) {
     uint8_t automatic = theme_get_automatic_background();
     uint8_t pattern   = automatic;
     nvs_settings_get_u8("theme.pattern", automatic, &pattern);
-    return pattern < GUI_BACKGROUND_COUNT ? pattern : automatic;
+    return pattern < THEME_BACKGROUND_CHOICES ? pattern : automatic;
 }
 
 void theme_set_background(uint8_t pattern) {

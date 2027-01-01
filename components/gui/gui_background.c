@@ -63,6 +63,46 @@ static void draw_grid(pax_buf_t* buffer, gui_theme_t const* theme) {
     for (int i = 0, y = 20; y < h; y += 40, i++) pax_simple_rect(buffer, i % 4 ? c : m, 0, y, w, 1);
 }
 
+// After the WHY2025 badge's front panel: a wide ring that leaves the screen at the top left, and the curved grid of a
+// globe rising from the bottom right, with a few small blocks. Laid out for 720 x 720 and scaled.
+static void draw_circles(pax_buf_t* buffer, gui_theme_t const* theme) {
+    float     w = pax_buf_get_width(buffer), h = pax_buf_get_height(buffer), k = fminf(w, h) / 720.0f;
+    pax_col_t bg     = theme->palette.color_background;
+    pax_col_t faint  = pax_col_lerp(34, bg, theme->palette.color_foreground);
+    pax_col_t line   = pax_col_lerp(55, bg, theme->palette.color_foreground);
+    pax_col_t accent = pax_col_lerp(120, bg, theme->palette.color_highlight_primary);
+    pax_col_t soft   = pax_col_lerp(70, bg, theme->palette.color_highlight_primary);
+
+    // The ring, with a thin one outside it
+    float rx = -0.10f * w, ry = 0.16f * h, rr = 330 * k;
+    pax_draw_hollow_circle(buffer, accent, rx, ry, rr, rr - 7 * k);
+    pax_draw_hollow_circle(buffer, soft, rx, ry, rr + 16 * k, rr + 14 * k);
+    pax_draw_hollow_circle(buffer, faint, rx, ry, rr - 24 * k, rr - 25 * k);
+
+    // The globe: circles around a centre beyond the bottom right corner, closer together towards the outside as on a
+    // sphere seen from the side, and lines from the centre outwards
+    float gx = w + 250 * k, gy = h + 170 * k;
+    float inner = 330 * k, outer = 700 * k;
+    for (int i = 0; i <= 9; i++) {
+        float t = i / 9.0f;
+        float r = inner + (outer - inner) * sinf(t * (float)M_PI / 2);
+        pax_draw_hollow_circle(buffer, i == 9 ? line : faint, gx, gy, r, r - (i == 9 ? 2.5f : 1.2f) * k);
+    }
+    for (int i = 0; i <= 12; i++) {
+        float a  = (float)M_PI * (1.02f + 0.46f * i / 12.0f);  // Pointing left and up, into the screen
+        float ca = cosf(a), sa = sinf(a);
+        pax_draw_line(buffer, faint, gx + inner * ca, gy + inner * sa, gx + outer * ca, gy + outer * sa);
+    }
+
+    // Small blocks, as the pads on the panel
+    static float const blocks[][3] = {{0.06f, 0.42f, 10}, {0.035f, 0.44f, 5}, {0.30f, 0.80f, 14}, {0.28f, 0.79f, 6},
+                                      {0.66f, 0.96f, 22}, {0.69f, 0.93f, 8}, {0.92f, 0.20f, 9},  {0.52f, 0.03f, 12}};
+    for (size_t i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++) {
+        float s = blocks[i][2] * k;
+        pax_simple_rect(buffer, i % 2 ? soft : accent, blocks[i][0] * w, blocks[i][1] * h, s, s * 0.75f);
+    }
+}
+
 // After the cyberdeck front: a frame with 45 degree corners and an inner line that steps in like the one around its
 // display, tabs on the edges, hazard stripes, vent slots and groups of three lines. Laid out for 800 x 480 and scaled.
 static void draw_cyberdeck(pax_buf_t* buffer, gui_theme_t const* theme) {
@@ -166,6 +206,8 @@ static bool cache_prepare(pax_buf_t* screen, gui_theme_t const* theme) {
         draw_grid(&cache, theme);
     } else if (key.pattern == GUI_BACKGROUND_CYBERDECK) {
         draw_cyberdeck(&cache, theme);
+    } else if (key.pattern == GUI_BACKGROUND_CIRCLES) {
+        draw_circles(&cache, theme);
     } else {
         draw_hexagons(&cache, theme);
     }
