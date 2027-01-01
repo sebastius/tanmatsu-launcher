@@ -20,6 +20,16 @@
 #include "settings_repository.h"
 #include "settings_theme.h"
 
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+#include <string.h>
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "menu/message_dialog.h"
+#if CONFIG_SPIRAM_SPEED_WHY_SELECT
+#include "esp_private/esp_psram_why_speed.h"
+#endif
+#endif
+
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
 #include "menu/menu_plugins.h"
 #include "plugin_manager.h"
@@ -40,6 +50,7 @@ typedef enum {
     ACTION_THEME,
     ACTION_ROTATION,
     ACTION_AUDIO,
+    ACTION_PSRAM,
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
     ACTION_PLUGINS,
 #endif
@@ -106,6 +117,83 @@ static void menu_settings_audio(void) {
                   MENU_FOOTER_NAV_SELECT, on_audio_action, NULL, false);
     g_audio_menu = NULL;
 }
+
+#if CONFIG_SPIRAM_SPEED_WHY_SELECT
+// PSRAM clock: 120 MHz on every module, 200 MHz only on M.2 modules with the PSRAM supply mod (pins 59 and 67 fed
+// from VDDO_PSRAM instead of 3.3 V). The launcher and every app read a marker in flash at boot (our ESP-IDF patch,
+// CONFIG_SPIRAM_WHY_MARKER_OFFSET, in the phy_init partition that the P4 never uses) and pick the clock from it.
+static menu_t* g_psram_menu = NULL;
+
+static const esp_partition_t* psram_marker_partition(void) {
+    const esp_partition_t* part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_PHY, NULL);
+    if (part == NULL || part->address != CONFIG_SPIRAM_WHY_MARKER_OFFSET) return NULL;
+    return part;
+}
+
+// The clock that the next boot will use: what the marker in flash says now.
+static uint32_t psram_marker_speed(void) {
+    const esp_partition_t* part = psram_marker_partition();
+    uint32_t               word[4];
+    if (part == NULL || esp_partition_read(part, 0, word, sizeof(word)) != ESP_OK) return 120;
+    if (memcmp(word, ESP_PSRAM_WHY_MARKER_MAGIC, 8) == 0 && word[2] == 200 && word[3] == ~word[2]) return 200;
+    return 120;
+}
+
+static esp_err_t psram_marker_write(uint32_t mhz) {
+    const esp_partition_t* part = psram_marker_partition();
+    if (part == NULL) return ESP_ERR_NOT_FOUND;
+    esp_err_t res = esp_partition_erase_range(part, 0, part->erase_size);
+    if (res != ESP_OK || mhz != 200) return res;  // an erased sector means 120 MHz
+    uint32_t word[4];
+    memcpy(word, ESP_PSRAM_WHY_MARKER_MAGIC, 8);
+    word[2] = 200;
+    word[3] = ~word[2];
+    return esp_partition_write(part, 0, word, sizeof(word));
+}
+
+static void update_psram_menu(void) {
+    uint32_t next = psram_marker_speed();
+    menu_set_right_aligned_text(g_psram_menu, 0, next == 120 ? "[x]" : "[ ]");
+    menu_set_right_aligned_text(g_psram_menu, 1, next == 200 ? "[x]" : "[ ]");
+    menu_set_right_aligned_text(g_psram_menu, 2, esp_psram_why_speed_mhz() == 200 ? "200 MHz" : "120 MHz");
+}
+
+static bool on_psram_action(void* action_arg, void* user_ctx) {
+    (void)user_ctx;
+    int choice = (int)(intptr_t)action_arg;
+    if (choice == 0 || choice == 1) {
+        uint32_t mhz = choice == 1 ? 200 : 120;
+        if (mhz != psram_marker_speed()) {
+            if (psram_marker_write(mhz) != ESP_OK) {
+                message_dialog(get_icon(ICON_ERROR), "PSRAM speed", "Could not write the setting to flash", "OK");
+            } else if (mhz != esp_psram_why_speed_mhz()) {
+                message_dialog(get_icon(ICON_INFO), "PSRAM speed",
+                               mhz == 200 ? "200 MHz: only for modules with the PSRAM supply mod. On other modules "
+                                            "the memory corrupts data. The badge restarts now."
+                                          : "120 MHz: safe on every module. The badge restarts now.",
+                               "Restart");
+                esp_restart();
+            }
+        }
+    }
+    update_psram_menu();
+    return false;
+}
+
+static void menu_settings_psram(void) {
+    menu_t menu = {0};
+    menu_initialize(&menu);
+    menu_insert_item(&menu, "120 MHz (every module)", NULL, (void*)0, -1);
+    menu_insert_item(&menu, "200 MHz (PSRAM supply mod only)", NULL, (void*)1, -1);
+    menu_insert_item(&menu, "Running now", NULL, (void*)2, -1);
+    g_psram_menu = &menu;
+    update_psram_menu();
+    menu_run_list(&menu, ((gui_element_icontext_t[]){{get_icon(ICON_DATABASE), "PSRAM speed"}}), 1,
+                  MENU_FOOTER_BACK, MENU_FOOTER_NAV_SELECT, on_psram_action, NULL, false);
+    g_psram_menu = NULL;
+}
+#endif
 #endif
 
 static bool on_action(void* action_arg, void* user_ctx) {
@@ -151,6 +239,11 @@ static bool on_action(void* action_arg, void* user_ctx) {
         case ACTION_AUDIO:
             menu_settings_audio();
             break;
+#if CONFIG_SPIRAM_SPEED_WHY_SELECT
+        case ACTION_PSRAM:
+            menu_settings_psram();
+            break;
+#endif
 #endif
 #ifdef CONFIG_ENABLE_LAUNCHERPLUGINS
         case ACTION_PLUGINS:
@@ -177,6 +270,9 @@ void menu_settings(void) {
 #if defined(CONFIG_BSP_TARGET_WHY2025)
     menu_insert_item_icon(&menu, "Rotation", NULL, (void*)ACTION_ROTATION, -1, get_icon(ICON_IMAGE));
     menu_insert_item_icon(&menu, "Audio", NULL, (void*)ACTION_AUDIO, -1, get_icon(ICON_HEADPHONES));
+#if CONFIG_SPIRAM_SPEED_WHY_SELECT
+    menu_insert_item_icon(&menu, "PSRAM speed", NULL, (void*)ACTION_PSRAM, -1, get_icon(ICON_DATABASE));
+#endif
 #endif
     menu_insert_item_icon(&menu, "WiFi", NULL, (void*)ACTION_WIFI, -1, get_icon(ICON_WIFI));
     if (device_has_rtc()) {
