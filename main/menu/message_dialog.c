@@ -4,6 +4,7 @@
 #include "bsp/input.h"
 #include "bsp/power.h"
 #include "bsp/storage.h"
+#include "appfs.h"
 #include "bsp/usb_device.h"
 #include "common/device.h"
 #include "common/display.h"
@@ -157,6 +158,22 @@ static gui_element_icontext_t wifi_indicator(void) {
     }
 }
 
+static bool statusbar_appfs = false;
+static char appfs_buffer[16] = {0};
+
+void statusbar_show_appfs(bool show) {
+    statusbar_appfs = show;
+}
+
+// How full AppFS is, where installing and caching apps needs room
+static gui_element_icontext_t appfs_indicator(void) {
+    size_t free_kb  = appfsGetFreeMem() / 1024;
+    size_t total_kb = appfsGetTotalMem() / 1024;
+    size_t used     = total_kb == 0 ? 100 : (100 - (free_kb * 100 / total_kb));
+    snprintf(appfs_buffer, sizeof(appfs_buffer), "AppFS %u%%", (unsigned)used);
+    return (gui_element_icontext_t){NULL, appfs_buffer};
+}
+
 static gui_element_icontext_t sdcard_indicator(void) {
     bsp_storage_status_t sd_status = bsp_storage_get_status(BSP_STORAGE_TYPE_SDCARD);
     switch (sd_status) {
@@ -195,6 +212,9 @@ void render_base_screen_statusbar(pax_buf_t* buffer, gui_theme_t* theme, bool ba
             header_right[header_right_count++] = sdcard_indicator();
         }
 
+        if (statusbar_appfs && HEADER_ICON_TEXT) {
+            header_right[header_right_count++] = appfs_indicator();
+        }
     } else {
         header_right_count = 0;
     }
