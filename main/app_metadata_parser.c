@@ -8,6 +8,7 @@
 #include "bsp/device.h"
 #include "cJSON.h"
 #include "common/display.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_vfs.h"
 #include "esp_vfs_fat.h"
@@ -17,6 +18,27 @@
 #include "pax_gfx.h"
 #include "pax_types.h"
 #include "sys/unistd.h"
+
+// The list of apps can hold hundreds of apps: their data goes into PSRAM (malloc() puts small blocks into internal RAM,
+// which the WiFi and other drivers need), or internal RAM if there is no PSRAM
+static void* meta_malloc(size_t size) {
+    void* memory = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+    return memory != NULL ? memory : malloc(size);
+}
+
+static void* meta_calloc(size_t count, size_t size) {
+    void* memory = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM);
+    return memory != NULL ? memory : calloc(count, size);
+}
+
+static char* meta_strdup(char const* text) {
+    size_t length = strlen(text) + 1;
+    char*  copy   = meta_malloc(length);
+    if (copy != NULL) {
+        memcpy(copy, text, length);
+    }
+    return copy;
+}
 
 static const char* TAG = "App metadata";
 
@@ -98,7 +120,7 @@ bool get_executable_revision(const char* path, const char* slug, uint32_t* out_r
                         if (exec_name_obj != NULL && cJSON_IsString(exec_name_obj)) {
                             size_t length = snprintf(NULL, 0, "%s/%s/%s", path, slug, exec_name_obj->valuestring);
                             if (length > 0) {
-                                *out_executable = malloc(length + 1);
+                                *out_executable = meta_malloc(length + 1);
                                 if (*out_executable) {
                                     snprintf(*out_executable, length + 1, "%s/%s/%s", path, slug,
                                              exec_name_obj->valuestring);
@@ -145,12 +167,12 @@ static void parse_app_metadata(app_t* app, const char* path, const char* slug) {
 
     cJSON* name_obj = cJSON_GetObjectItem(root, "name");
     if (name_obj && (name_obj->valuestring != NULL)) {
-        app->name = strdup(name_obj->valuestring);
+        app->name = meta_strdup(name_obj->valuestring);
     }
 
     cJSON* description_obj = cJSON_GetObjectItem(root, "description");
     if (description_obj && (description_obj->valuestring != NULL)) {
-        app->description = strdup(description_obj->valuestring);
+        app->description = meta_strdup(description_obj->valuestring);
     }
 
     cJSON* categories_obj = cJSON_GetObjectItem(root, "categories");
@@ -166,16 +188,16 @@ static void parse_app_metadata(app_t* app, const char* path, const char* slug) {
                 ESP_LOGW(TAG, "Category %d is not a string for app %s", index, slug);
                 continue;
             }
-            app->categories[index] = strdup(entry_obj->valuestring);
+            app->categories[index] = meta_strdup(entry_obj->valuestring);
         }
     }
 
     cJSON* version_obj = cJSON_GetObjectItem(root, "version");
     if (version_obj && cJSON_IsString(version_obj)) {
-        app->version = strdup(version_obj->valuestring);
+        app->version = meta_strdup(version_obj->valuestring);
     } else if (version_obj && cJSON_IsNumber(version_obj)) {
         size_t length = snprintf(NULL, 0, "%d", version_obj->valueint);
-        app->version  = malloc(length + 1);
+        app->version  = meta_malloc(length + 1);
         if (app->version != NULL) {
             snprintf(app->version, length + 1, "%d", version_obj->valueint);
         }
@@ -187,12 +209,14 @@ static void parse_app_metadata(app_t* app, const char* path, const char* slug) {
         if (icon32_obj && cJSON_IsString(icon32_obj)) {
             snprintf(path_buffer, sizeof(path_buffer), "%s/%s/%s", path, slug, icon32_obj->valuestring);
             FILE* icon_fd = fastopen(path_buffer, "rb");
-            app->icon     = calloc(1, sizeof(pax_buf_t));
+            app->icon     = meta_calloc(1, sizeof(pax_buf_t));
             if (app->icon != NULL && icon_fd != NULL) {
                 if (!display_image_decode_png_fd(app->icon, icon_fd)) {
                     free(app->icon);
                     app->icon = NULL;
                     ESP_LOGE(TAG, "Failed to decode icon for app %s", slug);
+                } else {
+                    display_image_move_to_spiram(app->icon);  // 4 KB each would go into internal RAM
                 }
             } else {
                 ESP_LOGE(TAG, "Failed to open icon file for app %s", slug);
@@ -207,22 +231,22 @@ static void parse_app_metadata(app_t* app, const char* path, const char* slug) {
 
     cJSON* author_obj = cJSON_GetObjectItem(root, "author");
     if (author_obj && (author_obj->valuestring != NULL)) {
-        app->author = strdup(author_obj->valuestring);
+        app->author = meta_strdup(author_obj->valuestring);
     }
 
     cJSON* license_type_obj = cJSON_GetObjectItem(root, "license_type");
     if (license_type_obj && (license_type_obj->valuestring != NULL)) {
-        app->license_type = strdup(license_type_obj->valuestring);
+        app->license_type = meta_strdup(license_type_obj->valuestring);
     }
 
     cJSON* license_file_obj = cJSON_GetObjectItem(root, "license_file");
     if (license_file_obj && (license_file_obj->valuestring != NULL)) {
-        app->license_file = strdup(license_file_obj->valuestring);
+        app->license_file = meta_strdup(license_file_obj->valuestring);
     }
 
     cJSON* repository_obj = cJSON_GetObjectItem(root, "repository");
     if (repository_obj && (repository_obj->valuestring != NULL)) {
-        app->repository = strdup(repository_obj->valuestring);
+        app->repository = meta_strdup(repository_obj->valuestring);
     }
 
     char device_name[32] = {0};
@@ -279,13 +303,13 @@ static void parse_app_metadata(app_t* app, const char* path, const char* slug) {
 
             cJSON* filename_obj = cJSON_GetObjectItem(matched_executable, "executable");
             if (filename_obj && (filename_obj->valuestring != NULL)) {
-                app->executable_filename = strdup(filename_obj->valuestring);
+                app->executable_filename = meta_strdup(filename_obj->valuestring);
 
                 if (app->executable_type == EXECUTABLE_TYPE_APPFS) {
                     // Check for executable binary in install directory
                     size_t length = snprintf(NULL, 0, "%s/%s/%s", path, slug, app->executable_filename);
                     if (length > 0) {
-                        char* fs_path = malloc(length + 1);
+                        char* fs_path = meta_malloc(length + 1);
                         if (fs_path) {
                             snprintf(fs_path, length + 1, "%s/%s/%s", path, slug, app->executable_filename);
                             struct stat fs_stat;
@@ -305,7 +329,7 @@ static void parse_app_metadata(app_t* app, const char* path, const char* slug) {
 
             cJSON* interpreter_obj = cJSON_GetObjectItem(matched_executable, "interpreter");
             if (interpreter_obj && (interpreter_obj->valuestring != NULL)) {
-                app->executable_interpreter_slug = strdup(interpreter_obj->valuestring);
+                app->executable_interpreter_slug = meta_strdup(interpreter_obj->valuestring);
             }
         } else {
             ESP_LOGW(TAG, "No type found for executable in app %s", slug);
@@ -317,21 +341,22 @@ static void parse_app_metadata(app_t* app, const char* path, const char* slug) {
 }
 
 app_t* create_app(const char* path, const char* slug) {
-    app_t* app = calloc(1, sizeof(app_t));
+    app_t* app = meta_calloc(1, sizeof(app_t));
     if (app == NULL) {
         ESP_LOGE(TAG, "Failed to allocate app_t for app %s", slug);
         return NULL;
     }
-    app->path = strdup(path);
-    app->slug = strdup(slug);
+    app->path = meta_strdup(path);
+    app->slug = meta_strdup(slug);
 
     parse_app_metadata(app, path, slug);
 
     if (app->icon == NULL) {
         ESP_LOGE(TAG, "No icon found for app %s, using default icon", slug);
-        app->icon = calloc(1, sizeof(pax_buf_t));
+        app->icon = meta_calloc(1, sizeof(pax_buf_t));
         if (app->icon != NULL) {
             display_image_init(app->icon, 32, 32);
+            display_image_move_to_spiram(app->icon);
             pax_draw_image(app->icon, get_icon(ICON_HELP), 0, 0);
         }
     }
@@ -445,17 +470,18 @@ size_t create_list_of_apps_from_other_appfs_entries(app_t** out_list, size_t lis
             }
 
             if (!already_in_list) {
-                app_t* app = calloc(1, sizeof(app_t));
+                app_t* app = meta_calloc(1, sizeof(app_t));
                 if (app != NULL) {
-                    app->slug                = strdup(slug);
-                    app->name                = (strcmp(name, "main.bin") == 0) ? strdup(slug) : strdup(name);
-                    app->path                = strdup("");
-                    app->version             = strdup("Unknown");
-                    app->icon                = calloc(1, sizeof(pax_buf_t));
+                    app->slug                = meta_strdup(slug);
+                    app->name                = (strcmp(name, "main.bin") == 0) ? meta_strdup(slug) : meta_strdup(name);
+                    app->path                = meta_strdup("");
+                    app->version             = meta_strdup("Unknown");
+                    app->icon                = meta_calloc(1, sizeof(pax_buf_t));
                     app->executable_type     = EXECUTABLE_TYPE_APPFS;
                     app->executable_revision = version;
                     if (app->icon != NULL) {
                         display_image_init(app->icon, 32, 32);
+                        display_image_move_to_spiram(app->icon);
                         pax_draw_image(app->icon, get_icon(ICON_APP), 0, 0);
                     }
                     app->executable_appfs_fd = appfs_fd;
@@ -471,12 +497,150 @@ size_t create_list_of_apps_from_other_appfs_entries(app_t** out_list, size_t lis
     return count;
 }
 
-size_t create_list_of_apps(app_t** out_list, size_t list_size) {
+// ---- The list of apps, kept between calls: reading the metadata and icons of a few hundred apps takes seconds, while
+// the Apps menu and the home screen (favorites) ask for the list every time they open.
+
+static volatile uint32_t list_generation = 1;  // Raised by app_list_invalidate()
+static app_t**           list_cache      = NULL;
+static size_t            list_cache_count;
+static uint32_t          list_cache_generation;
+static uint32_t          list_cache_signature;
+
+void app_list_invalidate(void) {
+    list_generation++;
+}
+
+static uint32_t hash_text(uint32_t hash, char const* text) {
+    for (; text != NULL && *text != '\0'; text++) {
+        hash = (hash ^ (unsigned char)*text) * 16777619u;  // FNV-1a
+    }
+    return (hash ^ 0xFF) * 16777619u;  // Separator
+}
+
+// Which apps there are: the folder names in the app directories and the AppFS entries (name, version, size). Cheap
+// compared to reading the apps, and it notices an SD card with other apps.
+static uint32_t list_signature(void) {
+    uint32_t    hash    = 2166136261u;
+    char const* paths[] = {"/int/apps", "/sd/apps"};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        hash     = hash_text(hash, paths[i]);
+        DIR* dir = opendir(paths[i]);
+        if (dir == NULL) {
+            continue;
+        }
+        struct dirent* entry;
+        while ((entry = readdir(dir)) != NULL) {
+            if (entry->d_type == DT_DIR) {
+                hash = hash_text(hash, entry->d_name);
+            }
+        }
+        closedir(dir);
+    }
+    for (appfs_handle_t fd = appfsNextEntry(APPFS_INVALID_FD); fd != APPFS_INVALID_FD; fd = appfsNextEntry(fd)) {
+        char const* slug    = NULL;
+        uint16_t    version = 0;
+        int         size    = 0;
+        appfsEntryInfoExt(fd, &slug, NULL, &version, &size);
+        char numbers[32];
+        snprintf(numbers, sizeof(numbers), "%u/%d/%d", version, size, (int)fd);
+        hash = hash_text(hash_text(hash, slug), numbers);
+    }
+    return hash;
+}
+
+static char* copy_text(char const* text) {
+    return text != NULL ? meta_strdup(text) : NULL;
+}
+
+static pax_buf_t* copy_icon(pax_buf_t* icon) {
+    if (icon == NULL) {
+        return NULL;
+    }
+    pax_buf_t* copy   = meta_calloc(1, sizeof(pax_buf_t));
+    int        width  = pax_buf_get_width_raw(icon);
+    int        height = pax_buf_get_height_raw(icon);
+    if (copy == NULL || !display_image_init(copy, width, height)) {
+        free(copy);
+        return NULL;
+    }
+    display_image_move_to_spiram(copy);
+    memcpy(pax_buf_get_pixels_rw(copy), pax_buf_get_pixels(icon),
+           pax_buf_calc_size_dynamic(width, height, pax_buf_get_type(icon)));
+    return copy;
+}
+
+// A copy with its own memory, for the caller to change and free
+static app_t* copy_app(app_t const* app) {
+    app_t* copy = meta_calloc(1, sizeof(app_t));
+    if (copy == NULL) {
+        return NULL;
+    }
+    *copy                             = *app;
+    copy->path                        = copy_text(app->path);
+    copy->slug                        = copy_text(app->slug);
+    copy->name                        = copy_text(app->name);
+    copy->description                 = copy_text(app->description);
+    copy->version                     = copy_text(app->version);
+    copy->author                      = copy_text(app->author);
+    copy->license_type                = copy_text(app->license_type);
+    copy->license_file                = copy_text(app->license_file);
+    copy->repository                  = copy_text(app->repository);
+    copy->executable_filename         = copy_text(app->executable_filename);
+    copy->executable_interpreter_slug = copy_text(app->executable_interpreter_slug);
+    copy->executable_on_fs_filename   = copy_text(app->executable_on_fs_filename);
+    for (int i = 0; i < APP_MAX_NUM_CATEGORIES; i++) {
+        copy->categories[i] = copy_text(app->categories[i]);
+    }
+    copy->icon      = copy_icon(app->icon);
+    copy->favorite  = false;
+    copy->autostart = false;
+    return copy;
+}
+
+static void list_cache_free(void) {
+    if (list_cache != NULL) {
+        free_list_of_apps(list_cache, list_cache_count);
+        free(list_cache);
+    }
+    list_cache       = NULL;
+    list_cache_count = 0;
+}
+
+// Reads all apps from the file systems and AppFS
+static size_t read_list_of_apps(app_t** out_list, size_t list_size) {
     size_t count = 0;
 
     count += create_list_of_apps_from_directory(&out_list[count], list_size - count, "/int/apps", out_list, list_size);
     count += create_list_of_apps_from_directory(&out_list[count], list_size - count, "/sd/apps", out_list, list_size);
     count += create_list_of_apps_from_other_appfs_entries(&out_list[count], list_size - count, out_list, list_size);
+    return count;
+}
+
+size_t create_list_of_apps(app_t** out_list, size_t list_size) {
+    uint32_t generation = list_generation;
+    uint32_t signature  = list_signature();
+    size_t   count      = 0;
+    if (list_cache != NULL && list_cache_generation == generation && list_cache_signature == signature &&
+        list_cache_count <= list_size) {
+        for (size_t i = 0; i < list_cache_count; i++) {
+            app_t* app = copy_app(list_cache[i]);
+            if (app != NULL) {
+                out_list[count++] = app;
+            }
+        }
+    } else {
+        count = read_list_of_apps(out_list, list_size);
+        list_cache_free();
+        list_cache = meta_calloc(count > 0 ? count : 1, sizeof(app_t*));
+        if (list_cache != NULL) {
+            for (size_t i = 0; i < count; i++) {
+                list_cache[i] = copy_app(out_list[i]);
+            }
+            list_cache_count      = count;
+            list_cache_generation = generation;
+            list_cache_signature  = signature;
+        }
+    }
 
     for (size_t position = 0; position < count; position++) {
         if (app_favorite_get(out_list[position]->slug)) {

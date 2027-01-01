@@ -162,6 +162,7 @@ void usb_send_data(uint8_t const* data, size_t len) {
 
 #include <stdio.h>
 #include <stdlib.h>
+#include "app_metadata_parser.h"
 #include "badgelink.h"
 #include "bsp/device.h"
 #include "driver/usb_serial_jtag.h"
@@ -375,6 +376,7 @@ static void usb_debug_listener_task(void* pvParameters) {
         }
 
         if ((real_log_printf != NULL) && (offset < (size_t)n)) {
+            app_list_invalidate();  // BadgeLink may write apps
             badgelink_rxdata_cb(&buffer[offset], n - offset);
         }
     }
@@ -504,6 +506,7 @@ void tud_vendor_rx_cb(uint8_t itf, uint8_t const* buffer, uint16_t bufsize) {
 
     if (bufsize > 0) {
         if (mode == BSP_USB_MODE_DEVICE) {
+            app_list_invalidate();  // BadgeLink may write apps
             badgelink_rxdata_cb(buffer, bufsize);
         }
 #if CFG_TUD_VENDOR_RX_BUFSIZE > 0
@@ -516,6 +519,7 @@ void tud_vendor_rx_cb(uint8_t itf, uint8_t const* buffer, uint16_t bufsize) {
         while ((available = tud_vendor_available()) > 0) {
             uint32_t read = tud_vendor_read(rx_buf, sizeof(rx_buf));
             if (mode == BSP_USB_MODE_DEVICE) {
+                app_list_invalidate();  // BadgeLink may write apps
                 badgelink_rxdata_cb(rx_buf, read);
             }
         }
@@ -615,6 +619,7 @@ static void uart_debug_listener_task(void* pvParameters) {
         }
 
         if ((real_log_printf != NULL) && (offset < (size_t)n)) {
+            app_list_invalidate();  // BadgeLink may write apps
             badgelink_rxdata_cb(&buffer[offset], n - offset);
         }
     }
