@@ -176,7 +176,24 @@ static void on_refresh(gui_screen_t* screen) {
     update_values(screen->root);
 }
 
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+// The C6 drives the backlights and remembers the brightness itself; at boot the launcher cannot reach it yet, so
+// its own settings may differ from what is shown. Start from what the C6 really does.
+static void take_brightness_from_c6(void) {
+    uint8_t value = 0;
+    if (bsp_display_get_backlight_brightness(&value) == ESP_OK) {
+        nvs_settings_set_display_brightness(value);
+    }
+    if (bsp_input_get_backlight_brightness(&value) == ESP_OK) {
+        nvs_settings_set_keyboard_brightness(value);
+    }
+}
+#endif
+
 void menu_settings_brightness(void) {
+#if defined(CONFIG_BSP_TARGET_WHY2025)
+    take_brightness_from_c6();
+#endif
     menu_t menu = {0};
     menu_initialize(&menu);
     menu_insert_item_value(&menu, "Display backlight brightness", "", NULL, (void*)SETTING_DISPLAY_BACKLIGHT_BRIGHTNESS,
